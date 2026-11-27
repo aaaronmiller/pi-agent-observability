@@ -53,7 +53,7 @@ const VERSION = "0.1.0";
 const eventStore = openEventStore(process.env.OBS_EVENT_STORE ?? settingValue<string>(settingsResult.settings, "store_path"));
 
 // The watchdog runs inside this process; it adds no process of its own.
-new WatchdogRunner(eventStore, allRules(settingValue<number>(settingsResult.settings, "alert_time"))).start();
+new WatchdogRunner(eventStore, allRules(settingValue<number>(settingsResult.settings, "alert_time"), settingValue<any[]>(settingsResult.settings, "source_list"))).start();
 
 const readService = createReadService({ store: () => eventStore, staleSeconds: staleSecondsFrom(settingValue<any[]>(settingsResult.settings, "source_list")), token: AUTH_TOKEN, retention: { value: settingValue(settingsResult.settings, "retention"), standing: settingsResult.settings.retention.standing } });
 

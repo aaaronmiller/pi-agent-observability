@@ -42,4 +42,22 @@ export function agentRules(o: RuleSettings): Rule[] {
   ];
 }
 
-export const allRules = (alertTimeSeconds = 120): Rule[] => [...agentRules({ alertTimeSeconds })];
+/**
+ * `source_silent`: a source with a stated reporting rhythm in the source list sent nothing for its
+ * interval plus half the alert time. A source with no stated rhythm raises nothing: its silence is
+ * unknown, not a fault (stack constitution IV). The subject names the source and its machine.
+ */
+export function sourceRules(o: RuleSettings & { sourceList: { source: string; interval_seconds?: number }[] }): Rule[] {
+  const rhythm = new Map(o.sourceList.filter((x) => typeof x.interval_seconds === "number" && x.interval_seconds > 0).map((x) => [x.source, x.interval_seconds as number]));
+  return [{
+    name: "source_silent",
+    evaluate: (store, nowMs) => {
+      const rows = store.db.query("SELECT source, machine_id, MAX(received_at) AS last_at FROM events WHERE source <> 'events-intake' GROUP BY source, machine_id").all() as any[];
+      return rows.filter((r) => rhythm.has(r.source) && nowMs - Date.parse(r.last_at) >= (rhythm.get(r.source)! + o.alertTimeSeconds / 2) * 1000)
+        .map((r) => ({ subject: `${r.source}@${r.machine_id}` }));
+    },
+  }];
+}
+
+export const allRules = (alertTimeSeconds = 120, sourceList: { source: string; interval_seconds?: number }[] = []): Rule[] =>
+  [...agentRules({ alertTimeSeconds }), ...sourceRules({ alertTimeSeconds, sourceList })];

@@ -1,5 +1,6 @@
 /** The answers of the read interface (contracts/read-interface.md): every value is a Reading. */
 import type { EventStore, StoredEvent } from "../db.js";
+import { gapsOf } from "../watchdog/gaps.js";
 import { applyStaleness, makeReading, type Reading } from "../../../shared/reading.js";
 
 export type Ctx = {
@@ -57,6 +58,7 @@ export function coverageAnswer(store: EventStore, ctx: Ctx) {
     entries: rows.map((r) => ({ machine_id: r.machine_id, harness: r.harness, expected: true, last_arrival_at: r.last_arrival_at, arrival_state: "arriving" })),
     refusals: store.refusals(),
     unknown_kinds: store.unknownKinds(),
+    gaps: gapsOf(store),
     retention: ctx.retention ?? null,
   };
 }

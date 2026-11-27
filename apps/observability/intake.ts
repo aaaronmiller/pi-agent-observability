@@ -6,6 +6,7 @@
  */
 import type { EventStore } from "./db.js";
 import { ENVELOPE_VERSION, MAX_BATCH, validateEvent, type EnvelopeEvent, type RefusalReason } from "../../shared/envelope.js";
+import { trackArrival } from "./watchdog/gaps.js";
 import { machineIdOrUnavailable } from "../../adapters/shared/machine-id.js";
 
 export type IntakeAnswer = {
@@ -64,6 +65,7 @@ export function ingestBatch(store: EventStore, body: unknown, opts: IntakeOption
     const r = store.insert(event, at);
     if (r === "ignored") { answer.ignored++; return; }
     answer.accepted++;
+    trackArrival(store, event.producer_id, event.producer_epoch, event.seq, at);
     if (v.unknownKind) store.countUnknownKind(event.source, event.kind, at);
     opts.onStored?.({ ...event, received_at: at });
   });
