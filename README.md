@@ -298,3 +298,7 @@ Follow the [IndyDevDan YouTube channel](https://www.youtube.com/@indydevdan) to 
 Stay Focused and Keep Building
 
 - IndyDevDan
+
+## Content capture and the intake address
+
+Adapters and the pi extension send no prompts, replies, tool arguments or results, or file paths unless `OBS_PAYLOAD_CAPTURE=on` is set. With it on, content is kept but key-shaped values and home folder names are still removed first. They send only to a loopback intake address with no credential in it; the token travels in a request header. Events wait in an owner-only capture buffer until the store has taken them. How this component's contract differs from what the telemetry and views builds expect is in `docs/interface-differences.md`.

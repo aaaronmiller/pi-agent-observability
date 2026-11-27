@@ -39,7 +39,8 @@ export function sessionAnswer(store: EventStore, session: string, ctx: Ctx) {
   }
   const last = events[events.length - 1];
   readings.push(rd(last, session, "last_event_at", last.occurred_at, ctx));
-  return { found: true, readings };
+  const identity = events.map((e) => ({ producer_id: e.producer_id, producer_epoch: e.producer_epoch, seq: e.seq, name: e.name, occurred_at: e.occurred_at }));
+  return { found: true, readings, events: identity };
 }
 
 export function agentFiguresAnswer(store: EventStore, session: string, ctx: Ctx) {
