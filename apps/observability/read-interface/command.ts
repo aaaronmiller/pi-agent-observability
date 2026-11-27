@@ -1,6 +1,7 @@
 /** The read interface as a command: same questions, same answers as the service (research R-16). */
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { openEventStore, type EventStore } from "../db.js";
 import { createReadService } from "./service.js";
 import { loadSettings, settingValue } from "../settings.js";
@@ -21,7 +22,7 @@ export async function runReadCommand(argv: string[], opts: { now?: () => number;
       if (!storePath || !existsSync(storePath)) throw new Error("no store file at the store path");
       return (store ??= openEventStore(storePath));
     },
-    token, now: opts.now,
+    token, now: opts.now, partsRoot: env.OBS_PARTS_ROOT || null, eventsVersionFile: join(import.meta.dir, "..", "VERSION"),
   });
   const params = new URLSearchParams();
   for (const k of ["session", "task", "attempt", "from", "to"]) { const v = flag(k); if (v) params.set(k, v); }

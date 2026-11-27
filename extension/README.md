@@ -68,3 +68,7 @@ The extension maps agent events directly into the canonical `ObsEvent` envelopes
 - **`model_change`**: Captured on manual switches or model cycling.
 - **`compaction`**: Emitted when session history is compacted (manual or auto).
 - **`branch_nav`**: Emitted on session-tree branch navigation (with optional summary preview).
+
+## Envelope and local buffer
+
+The extension sends the version "1" event envelope to the events part, through the same owner-only local capture buffer as the adapters, so a stopped events part loses nothing. It sends no prompt, reply, tool argument or result unless `OBS_PAYLOAD_CAPTURE=on`, emits `tokens_per_second` with each model call, and sends no boot snapshot. The token is read from `OBS_AUTH_TOKEN` and travels only in a request header, never in an address. The screen is the views part, a separate process (see `apps/observability/README.md`).

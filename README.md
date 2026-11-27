@@ -64,7 +64,7 @@ just all                                          # clears pinned ports, boots o
 Default endpoints after `just all`:
 
 ```txt
-observability: http://127.0.0.1:43190/
+observability: http://127.0.0.1:43191/   (the views part; the events part is on 43190)
 Steelman API:  http://127.0.0.1:45210
 Steelman web:  http://127.0.0.1:51730
 ```
@@ -302,3 +302,7 @@ Stay Focused and Keep Building
 ## Content capture and the intake address
 
 Adapters and the pi extension send no prompts, replies, tool arguments or results, or file paths unless `OBS_PAYLOAD_CAPTURE=on` is set. With it on, content is kept but key-shaped values and home folder names are still removed first. They send only to a loopback intake address with no credential in it; the token travels in a request header. Events wait in an owner-only capture buffer until the store has taken them. How this component's contract differs from what the telemetry and views builds expect is in `docs/interface-differences.md`.
+
+## Parts, access and the read interface
+
+This tree is the events part of Observability, beside telemetry, views, reporting and evaluation, each with its own `VERSION` file. The events part intakes, stores, alerts and answers; the screen is the views part, started as its own process (`apps/observability/views-server.ts`). The access token comes only from the variable `OBS_AUTH_TOKEN` (there is no default), travels only in a request header, and is never put in an address; sign in once with the login request and the screen keeps a session cookie. Settings, the envelope with its seven kinds, the read service and command, and the part versions are described in `apps/observability/README.md`; the published forms are in `forms/`.

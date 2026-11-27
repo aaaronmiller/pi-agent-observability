@@ -39,6 +39,10 @@ obs:
   @just _clear-port "{{obs_port}}" observability
   @cd apps/observability && OBS_AUTH_TOKEN="{{obs_token}}" OBS_PORT="{{obs_port}}" bun server.ts
 
+# Boot the views part (the screen) only; it passes requests through to the events part
+views:
+  @cd apps/observability && OBS_EVENTS_URL="http://127.0.0.1:{{obs_port}}" bun views-server.ts
+
 # Boot observability + Steelman backend + Steelman web together. Pass `watch` to auto-restart the backend on save.
 all watch="0":
   #!/usr/bin/env bash
@@ -84,8 +88,8 @@ all watch="0":
   cleanup() {
     echo
     echo "Shutting down services started by just all..."
-    kill "${web_pid:-}" "${app_pid:-}" "${obs_pid:-}" 2>/dev/null || true
-    wait "${web_pid:-}" "${app_pid:-}" "${obs_pid:-}" 2>/dev/null || true
+    kill "${web_pid:-}" "${app_pid:-}" "${views_pid:-}" "${obs_pid:-}" 2>/dev/null || true
+    wait "${web_pid:-}" "${app_pid:-}" "${views_pid:-}" "${obs_pid:-}" 2>/dev/null || true
   }
   stop_cleanly() {
     trap - EXIT INT TERM
@@ -104,6 +108,13 @@ all watch="0":
   obs_pid=$!
   wait_for_url "http://127.0.0.1:${obs_port}/health" "observability"
 
+  views_port="${OBS_VIEWS_PORT:-43191}"
+  clear_port "$views_port" "views part"
+  echo "Starting the views part on http://127.0.0.1:${views_port}"
+  (cd apps/observability && exec env OBS_EVENTS_URL="http://127.0.0.1:${obs_port}" OBS_VIEWS_PORT="$views_port" bun views-server.ts) &
+  views_pid=$!
+  wait_for_url "http://127.0.0.1:${views_port}/" "views part"
+
   echo "Starting Steelman backend in real Pi mode${watch_flag:+ (watch)} on http://127.0.0.1:${app_port}"
   (cd apps/steelman/server && exec env OBS_AUTH_TOKEN="$obs_token" OBS_SERVER_URL="$obs_url" STEELMAN_PORT="$app_port" bun $watch_flag src/server.ts) &
   app_pid=$!
@@ -116,13 +127,13 @@ all watch="0":
 
   echo
   echo "All services are up:"
-  echo "  observability: http://127.0.0.1:${obs_port}/  (sign in with the access token)"
+  echo "  observability: http://127.0.0.1:${views_port}/  (the views part; sign in with the access token; the events part is on ${obs_port})"
   echo "  steelman web:  http://127.0.0.1:${web_port}"
   echo "  steelman API:  http://127.0.0.1:${app_port}"
   echo
-  echo "Press Ctrl-C to stop only these service PIDs: ${obs_pid}, ${app_pid}, ${web_pid}"
+  echo "Press Ctrl-C to stop only these service PIDs: ${obs_pid}, ${views_pid}, ${app_pid}, ${web_pid}"
   while true; do
-    for pid in "$obs_pid" "$app_pid" "$web_pid"; do
+    for pid in "$obs_pid" "$views_pid" "$app_pid" "$web_pid"; do
       if ! kill -0 "$pid" 2>/dev/null; then
         echo "Service PID ${pid} exited; stopping the remaining services." >&2
         exit 1

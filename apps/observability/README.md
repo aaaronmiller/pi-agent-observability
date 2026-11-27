@@ -1,50 +1,84 @@
-# Pi Observability Server
+# Events part
 
-Bun HTTP server that ingests agent events, stores them in SQLite, and serves a
-live observability UI.
+The events part takes events from every producer, keeps them in an owner-only SQLite store, raises alerts on silence and failure, and answers questions through the read interface. It is one of five parts of the Observability project (telemetry, views, events, reporting, evaluation). The screen is the views part, a separate process.
 
 ## Quick start
 
 ```bash
-# Install deps (only @types/bun needed for TS)
+cd apps/observability
 bun install
 
-# Start with auto-generated token
-bun run start
+# The access token comes only from the variable the access_token_variable setting names (OBS_AUTH_TOKEN by default).
+# There is no default token and none is generated.
+export OBS_AUTH_TOKEN="<a long random value you choose>"
 
-# Or with explicit token
-OBS_AUTH_TOKEN=my-secret-token bun run start
+# Events part
+bun run server.ts
+
+# Views part, in a second terminal: serves the screen and passes requests through to the events part
+OBS_EVENTS_URL=http://127.0.0.1:43190 bun run views-server.ts
 ```
 
-## Environment variables
+Stopping the views part never stops intake: events are stored, and the screen shows them when the views part starts again.
 
-| Var | Default | Description |
-|-----|---------|-------------|
-| `OBS_PORT` | `43190` | HTTP port |
-| `OBS_HOST` | `127.0.0.1` | Bind address |
-| `OBS_DB_PATH` | `db/obs.db` | SQLite database path |
-| `OBS_AUTH_TOKEN` | auto-generated | Bearer token for auth |
+## Access
 
-## Smoke test
+- The token travels only in the `Authorization: Bearer` request header, or in a session cookie. It is refused in an address (`400` from the read interface) and is never printed or logged.
+- Sign in once with `POST /login` and the header; the answer sets a session cookie that the screen keeps.
+- A bind to any address other than loopback needs a token you configured of at least 16 characters; otherwise the part refuses to start.
+- Cross-origin requests are refused, and the Host header must be a loopback name when bound to loopback.
+- A read-only credential may read and never write: list them, comma separated, in the variable named like the access variable plus `_READ_ONLY` (each at least 16 characters). Any request but a read is refused with `403`.
+
+## Settings
+
+Settings load from the file named by `OBS_SETTINGS_FILE` (optional); anything unset keeps its default. Each setting is marked in its own record as from the record, estimated or provisional.
+
+| Setting | Default |
+|---|---|
+| `alert_time` | 120 seconds |
+| `stale_age` | twice the source's interval, else 300 seconds |
+| `retention` | none (no end) |
+| `tool_failure_repeat` | 3 failures within 600 seconds |
+| `provider_error_burst` | 5 within 300 seconds |
+| `context_share_no_compaction` | 90 percent |
+| `capture_buffer_size` | 50 MiB per machine |
+| `short_generation_time` | 50 milliseconds |
+| `access_token_variable` | `OBS_AUTH_TOKEN` |
+| `listen_address` | `127.0.0.1` |
+| `local_state_folder`, `store_path` | under `XDG_STATE_HOME/observability-events` |
+| `machine_id` | generated once, kept in the state folder |
+| `source_list` | empty: every source that has sent an event; a list limits intake to the sources named |
+| `expected_pairs` | empty: every pair that has sent an event |
+| `living_documents_intake_address`, `gateway_record_location` | none |
+
+Environment: `OBS_PORT` (43190), `OBS_HOST`, `OBS_EVENT_STORE`, `OBS_SETTINGS_FILE`, `OBS_LOCAL_STATE`, `OBS_PARTS_ROOT` (the folder holding the five parts for the version answer). Views part: `OBS_VIEWS_PORT` (43191), `OBS_VIEWS_HOST`, `OBS_EVENTS_URL`.
+
+## The envelope
+
+`POST /events` takes one event or an array. Each event has `envelope_version` ("1"), the key `producer_id`, `producer_epoch`, `seq`, then `source`, `machine_id`, `occurred_at`, `kind`, `name` and a `payload` object; `harness`, `session_id`, `project_id`, `task_id`, `semconv_version`, `locator` and `rebuilt` are optional. The seven kinds are `gate`, `steering`, `recovery`, `delegation`, `risk`, `discovery` and `placement`; any other kind is stored, flagged and counted per source. A redelivered event is a no-op. A refusal names one of three reasons: `unknown_version`, `invalid_version`, `invalid_event`. The published forms are in `forms/`, written by `scripts/write-forms.ts`.
+
+## The read interface
+
+Every answer is a list of readings, each with a value, a state (`observed`, `estimated`, `stale`, `unavailable`, `conflicting`), a source and an observation time. An unavailable value is `null`, never zero.
+
+Questions: `session`, `agent-figures`, `alerts`, `coverage`, `calls`, `utilization`, `outcomes`, `stalled`, `tool-calls`, `versions`, `skill-events`, `aggregate`.
 
 ```bash
-# Terminal 1: start server
-OBS_AUTH_TOKEN=dev bun run start
+# As a service
+curl -s -H "Authorization: Bearer $OBS_AUTH_TOKEN" "http://127.0.0.1:43190/read/aggregate"
 
-# Terminal 2: run smoke tests
-OBS_AUTH_TOKEN=dev bash ../../scripts/smoke-server.sh
+# As a command, with the same questions and answers, straight from the store file
+bun run apps/observability/read-interface/command.ts session --session <session-id> --store <path-to-events.sqlite>
 ```
 
-## API
+The command exits 0 when answered, 2 when the question is refused and 3 when the store cannot be reached.
 
-All endpoints except `/health` and `/` require `Authorization: Bearer <token>`.
-The SSE endpoint also accepts `?token=<token>` (browsers can't set headers on EventSource).
+## Part versions
 
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/health` | Health check (no auth) |
-| POST | `/events` | Ingest single event or array; also accepts durable-agent-core envelopes (see `envelope.ts`) |
-| GET | `/sessions` | List sessions (pool/tag/since/limit) |
-| GET | `/sessions/:id/events` | Replay events for a session |
-| GET | `/events/stream` | SSE stream (pool/tag/session_id/?token=) |
-| GET | `/` | Observability UI (no auth) |
+Each part keeps a `VERSION` file; this part's is `apps/observability/VERSION`. `GET /health` and the `versions` question answer the five versions, with `absent` for a part whose folder is missing. The health route carries versions and counts only, no token, path or secret.
+
+## Tests
+
+```bash
+bun test   # from the repository root
+```
