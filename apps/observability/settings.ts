@@ -5,6 +5,7 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { parseSourceList } from "./sources.js";
 
 export type Standing = "from_record" | "estimated" | "provisional";
 export type Setting = { name: string; value: unknown; default: unknown; standing: Standing };
@@ -60,7 +61,11 @@ function check(name: SettingName, v: unknown): string | null {
     case "machine_id": return v === null || (typeof v === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(v)) ? null : "must be null or a short plain identifier";
     case "living_documents_intake_address": case "gateway_record_location":
       return v === null || (typeof v === "string" && v.length < 4096) ? null : "must be null or text";
-    case "source_list": return Array.isArray(v) && v.length <= 1000 ? null : "must be a list of at most 1000 entries";
+    case "source_list": {
+      if (!Array.isArray(v) || v.length > 1000) return "must be a list of at most 1000 entries";
+      const p = parseSourceList(v);
+      return p.ok ? null : p.reason;
+    }
     case "expected_pairs": return v === null || (Array.isArray(v) && v.length <= 1000) ? null : "must be null or a list of at most 1000 entries";
     case "stale_age": case "tool_failure_repeat": case "provider_error_burst":
       return v !== null && typeof v === "object" && !Array.isArray(v) ? null : "must be an object";

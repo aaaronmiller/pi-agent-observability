@@ -6,6 +6,7 @@
  */
 import type { EventStore } from "./db.js";
 import { ENVELOPE_VERSION, MAX_BATCH, validateEvent, type EnvelopeEvent, type RefusalReason } from "../../shared/envelope.js";
+import { sourceAllowed, type SourceEntry } from "./sources.js";
 import { trackArrival } from "./watchdog/gaps.js";
 import { machineIdOrUnavailable } from "../../adapters/shared/machine-id.js";
 
@@ -20,6 +21,8 @@ export type IntakeOptions = {
   /** Applied to every payload before it is stored (research R-06). */
   redact?: (payload: Record<string, unknown>) => Record<string, unknown>;
   /** Called after each stored event, for the live stream. */
+  /** The source list setting; empty or absent means every source is accepted. */
+  sources?: SourceEntry[];
   onStored?: (e: EnvelopeEvent & { received_at: string }) => void;
 };
 
@@ -59,6 +62,12 @@ export function ingestBatch(store: EventStore, body: unknown, opts: IntakeOption
       answer.refused.push({ index, source: v.source, refusal_reason: v.refusal_reason });
       store.recordRefusal({ source: v.source, refusal_reason: v.refusal_reason, envelope_version: v.envelope_version, received_at: at });
       recordOwnEvent(store, "event.refused", "risk", { source: v.source, refusal_reason: v.refusal_reason, envelope_version: v.envelope_version, detail: v.detail }, at);
+      return;
+    }
+    if (!sourceAllowed(opts.sources, v.event.source)) {
+      answer.refused.push({ index, source: v.event.source, refusal_reason: "invalid_event" });
+      store.recordRefusal({ source: v.event.source, refusal_reason: "invalid_event", envelope_version: v.event.envelope_version, received_at: at });
+      recordOwnEvent(store, "event.refused", "risk", { source: v.event.source, refusal_reason: "invalid_event", envelope_version: v.event.envelope_version, detail: "source is not on the source list" }, at);
       return;
     }
     const event = opts.redact ? { ...v.event, payload: opts.redact(v.event.payload) } : v.event;

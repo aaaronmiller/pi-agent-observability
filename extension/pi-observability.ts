@@ -31,10 +31,6 @@ import {
   type UsageSummary,
   type CompactionPayload,
   type BranchNavPayload,
-  type SystemPromptOptionsDigest,
-  type PromptText,
-  type ContextFileDigest,
-  type SkillDigest,
 } from "../shared/types.ts";
 
 // ━━ Module-scope state ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -132,103 +128,6 @@ function extractUserMessage(content: any): { text: string; images_count: number 
     }
   }
   return { text: text.trim(), images_count };
-}
-
-/** pi passes the system prompt as a string; omp passes an array of blocks. */
-function promptText(p: unknown): string {
-  if (typeof p === "string") return p;
-  if (Array.isArray(p)) {
-    return p.map((b: any) => (typeof b === "string" ? b : typeof b?.text === "string" ? b.text : "")).filter(Boolean).join("\n\n");
-  }
-  return "";
-}
-
-function sha256hex(s: string): string {
-  return crypto.createHash("sha256").update(s, "utf8").digest("hex");
-}
-
-// Boot-snapshot fields (system prompt, skills, context files, custom/append
-// prompts) are captured verbatim with no truncation — this event fires once
-// per session and the user explicitly wants full fidelity for audit. Bytes
-// + sha256 are still recorded so the receiver can detect drift / verify
-// integrity. `truncated: false` is preserved for schema stability.
-function digestPromptText(s: string | undefined): PromptText | undefined {
-  if (!s) return undefined;
-  return {
-    text: s,
-    bytes: Buffer.byteLength(s, "utf8"),
-    sha256: sha256hex(s),
-    truncated: false,
-  };
-}
-
-function digestContextFile(f: { path: string; content: string }): ContextFileDigest {
-  const content = f.content ?? "";
-  return {
-    path: f.path,
-    bytes: Buffer.byteLength(content, "utf8"),
-    sha256: sha256hex(content),
-    content,
-    truncated: false,
-  };
-}
-
-// Skills hand us a file path; pi already read it to format the prompt, so
-// reading it ourselves to capture the exact text it loaded is faithful, not
-// inventive. Defensive try/catch — the file could be removed between pi's
-// disclosure and our read.
-function digestSkill(skill: any): SkillDigest {
-  const filePath: string = skill?.filePath ?? "";
-  const source = skill?.sourceInfo ?? {};
-  let content = "";
-  let read_error: string | undefined;
-  try {
-    if (filePath) content = fs.readFileSync(filePath, "utf8");
-  } catch (err: any) {
-    read_error = err?.message ? String(err.message) : "read failed";
-  }
-  return {
-    name: String(skill?.name ?? ""),
-    description: String(skill?.description ?? ""),
-    file_path: filePath,
-    base_dir: String(skill?.baseDir ?? ""),
-    source_scope: source?.scope ? String(source.scope) : undefined,
-    source_origin: source?.origin ? String(source.origin) : undefined,
-    source: source?.source ? String(source.source) : undefined,
-    source_path: source?.path ? String(source.path) : undefined,
-    disable_model_invocation: skill?.disableModelInvocation === true,
-    content,
-    bytes: Buffer.byteLength(content, "utf8"),
-    sha256: content ? sha256hex(content) : "",
-    truncated: false,
-    read_error,
-  };
-}
-
-function buildSystemPromptOptionsDigest(opts: any): SystemPromptOptionsDigest | undefined {
-  if (!opts || typeof opts !== "object") return undefined;
-  const digest: SystemPromptOptionsDigest = {};
-  if (typeof opts.cwd === "string") digest.cwd = opts.cwd;
-  if (Array.isArray(opts.selectedTools)) digest.selected_tools = opts.selectedTools.map(String);
-  if (opts.toolSnippets && typeof opts.toolSnippets === "object") {
-    const snippets: Record<string, string> = {};
-    for (const [k, v] of Object.entries(opts.toolSnippets)) snippets[k] = String(v ?? "");
-    digest.tool_snippets = snippets;
-  }
-  if (Array.isArray(opts.promptGuidelines)) digest.prompt_guidelines = opts.promptGuidelines.map(String);
-  const cp = digestPromptText(opts.customPrompt);
-  if (cp) digest.custom_prompt = cp;
-  const ap = digestPromptText(opts.appendSystemPrompt);
-  if (ap) digest.append_system_prompt = ap;
-  if (Array.isArray(opts.contextFiles)) {
-    digest.context_files = opts.contextFiles
-      .filter((f: any) => f && typeof f.path === "string")
-      .map(digestContextFile);
-  }
-  if (Array.isArray(opts.skills)) {
-    digest.skills = opts.skills.map(digestSkill);
-  }
-  return digest;
 }
 
 function createEventEnvelope<T>(
@@ -415,10 +314,6 @@ export default function (pi: ExtensionAPI) {
   } | null = null;
 
   let activeTurnIndex = 0;
-  // Rich boot snapshot (system prompt + skills + context files) is emitted
-  // only on the FIRST before_agent_start of each session. Later turns get the
-  // original thin payload so we don't reflow ~1k+ lines of JSON every turn.
-  let bootSnapshotEmitted = false;
   const turnStartTimes = new Map<number, number>();
   // turnIndex → ts of first text/thinking delta (per-turn TTFT marker).
   // Cleared alongside turnStartTimes at message_end.
@@ -465,9 +360,8 @@ export default function (pi: ExtensionAPI) {
       tags = (process.env.OBS_TAG || process.env.OBS_TAGS || "").split(",").map(t => t.trim()).filter(Boolean);
     }
 
-    // 3. Reset seq counter + boot-snapshot gate
+    // 3. Reset seq counter
     seqSource = new SeqSource("pi-extension"); // a new start: the epoch rises, the sequence continues
-    bootSnapshotEmitted = false;
 
     // 4. Initialize Queue Manager
     queue = new EventQueue(
@@ -533,11 +427,8 @@ export default function (pi: ExtensionAPI) {
   });
 
   // ━━ before_agent_start (agent_start) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  // Full per-turn snapshot of what pi assembled: rendered system prompt
-  // (truncated + hashed) plus the structured BuildSystemPromptOptions digest
-  // — selected tools, prompt guidelines, custom/appended overrides, context
-  // files, and skills (including their file contents). This is the canonical
-  // audit record for "what was the agent told before this turn".
+  // No start record: the system prompt, context files and skills are not sent, nor are digests of them
+  // (REQ-027, research R-13). The start view reads the Harness startup receipt instead.
   pi.on("before_agent_start", async (event, _ctx) => {
     if (!queue || !sessionInfo) return;
     const payload: AgentStartPayload = {
@@ -546,17 +437,6 @@ export default function (pi: ExtensionAPI) {
       session_id: sessionInfo.sessionId,
       session_file: sessionInfo.sessionFile,
     };
-    if (!bootSnapshotEmitted) {
-      const sys = promptText(event.systemPrompt);
-      if (sys) {
-        payload.system_prompt = sys;
-        payload.system_prompt_bytes = Buffer.byteLength(sys, "utf8");
-        payload.system_prompt_sha256 = sha256hex(sys);
-        payload.system_prompt_truncated = false;
-      }
-      payload.system_prompt_options = buildSystemPromptOptionsDigest(event.systemPromptOptions);
-      bootSnapshotEmitted = true;
-    }
     queue.push(createEventEnvelope("agent_start", payload, sessionInfo));
   });
 

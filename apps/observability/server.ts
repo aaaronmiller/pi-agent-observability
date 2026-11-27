@@ -309,7 +309,7 @@ async function handle(req: Request): Promise<Response> {
     const list = Array.isArray(parsed) ? parsed : [parsed];
     if (list.some((e: any) => e && typeof e === "object" && "envelope_version" in e)) {
       if (list.length > MAX_BATCH) return jsonResponse({ error: "batch too large" }, 413);
-      return jsonResponse(ingestBatch(eventStore, list, { redact: (p) => redactValue(p) as Record<string, unknown> }));
+      return jsonResponse(ingestBatch(eventStore, list, { sources: settingValue<any[]>(settingsResult.settings, "source_list"), redact: (p) => redactValue(p) as Record<string, unknown> }));
     }
 
     // Durable-agent-core envelopes arrive in their own shape; map them onto ObsEvents first.
