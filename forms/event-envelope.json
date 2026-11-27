@@ -1,0 +1,103 @@
+{
+  "version": "1",
+  "title": "Event envelope",
+  "schema": {
+    "type": "object",
+    "required": [
+      "envelope_version",
+      "producer_id",
+      "producer_epoch",
+      "seq",
+      "source",
+      "machine_id",
+      "occurred_at",
+      "kind",
+      "name",
+      "payload"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "envelope_version": {
+        "type": "string",
+        "enum": [
+          "1"
+        ]
+      },
+      "producer_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "producer_epoch": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "seq": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "source": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "machine_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "harness": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "session_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "project_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "task_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "occurred_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "kind": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "description": "one of gate, steering, recovery, delegation, risk, discovery, placement; any other kind is stored, flagged and counted"
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "semconv_version": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "payload": {
+        "type": "object",
+        "description": "at most 65536 bytes"
+      },
+      "locator": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "rebuilt": {
+        "type": "boolean"
+      }
+    }
+  }
+}

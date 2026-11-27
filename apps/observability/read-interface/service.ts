@@ -10,6 +10,7 @@ import { toolReport } from "./tool-calls.js";
 import { agentFiguresAnswer, alertsAnswer, callsAnswer, coverageAnswer, outcomesAnswer, aggregateAnswer, aggregateUnavailable, sessionAnswer, skillEventsAnswer, stalledAnswer, utilizationAnswer, type Ctx } from "./answers.js";
 
 export const READ_INTERFACE_VERSION = "1";
+export const READ_QUESTIONS = ["session", "agent-figures", "alerts", "coverage", "calls", "utilization", "outcomes", "stalled", "tool-calls", "versions", "skill-events", "aggregate"] as const;
 
 export type ReadServiceOptions = {
   store: () => EventStore;
@@ -46,7 +47,7 @@ export function createReadService(o: ReadServiceOptions) {
       if (!tokenOk(bearer, o.token) && !(o.readOnlyTokens ?? []).some((t) => t.length >= 16 && tokenOk(bearer, t))) return json({ error: "unauthorized" }, 401);
       if (url.searchParams.has("token")) return json({ error: "a token in the address is refused; use the request header" }, 400);
       const q = url.pathname.replace(/^\/read\//, "");
-      if (!url.pathname.startsWith("/read/") || !["session", "agent-figures", "alerts", "coverage", "calls", "utilization", "outcomes", "stalled", "tool-calls", "versions", "skill-events", "aggregate"].includes(q)) return json({ error: "unknown question" }, 404);
+      if (!url.pathname.startsWith("/read/") || !(READ_QUESTIONS as readonly string[]).includes(q)) return json({ error: "unknown question" }, 404);
       const base = { interface_version: READ_INTERFACE_VERSION, question: q, answered_at: new Date(now()).toISOString() };
       if (q === "versions") return json({ ...base, parts: partVersions({ root: o.partsRoot ?? null, eventsFile: o.eventsVersionFile }) });
       let store: EventStore;

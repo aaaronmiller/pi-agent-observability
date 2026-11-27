@@ -41,10 +41,12 @@ export type Validation =
   | { ok: true; event: EnvelopeEvent; unknownKind: boolean }
   | { ok: false; refusal_reason: RefusalReason; source: string; envelope_version: string | null; detail: string };
 
-const ALLOWED = new Set([
+export const ENVELOPE_FIELDS = [
   "envelope_version", "producer_id", "producer_epoch", "seq", "source", "machine_id", "harness", "session_id",
   "project_id", "task_id", "occurred_at", "kind", "name", "semconv_version", "payload", "locator", "rebuilt",
-]);
+] as const;
+const ALLOWED = new Set<string>(ENVELOPE_FIELDS);
+export const ENVELOPE_REQUIRED = ["envelope_version", "producer_id", "producer_epoch", "seq", "source", "machine_id", "occurred_at", "kind", "name", "payload"] as const;
 const REQUIRED_TEXT = ["producer_id", "source", "machine_id", "kind", "name"] as const;
 const OPTIONAL_TEXT = ["harness", "session_id", "project_id", "task_id", "semconv_version", "locator"] as const;
 

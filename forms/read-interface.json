@@ -1,0 +1,152 @@
+{
+  "version": "1",
+  "title": "Read interface",
+  "request": "GET /read/<question>, with the access token in the Authorization header (never in the address)",
+  "questions": [
+    {
+      "name": "session"
+    },
+    {
+      "name": "agent-figures"
+    },
+    {
+      "name": "alerts"
+    },
+    {
+      "name": "coverage"
+    },
+    {
+      "name": "calls"
+    },
+    {
+      "name": "utilization"
+    },
+    {
+      "name": "outcomes"
+    },
+    {
+      "name": "stalled"
+    },
+    {
+      "name": "tool-calls"
+    },
+    {
+      "name": "versions"
+    },
+    {
+      "name": "skill-events"
+    },
+    {
+      "name": "aggregate"
+    }
+  ],
+  "answer_schema": {
+    "type": "object",
+    "required": [
+      "interface_version",
+      "question",
+      "answered_at"
+    ],
+    "properties": {
+      "interface_version": {
+        "type": "string",
+        "enum": [
+          "1"
+        ]
+      },
+      "question": {
+        "type": "string",
+        "enum": [
+          "session",
+          "agent-figures",
+          "alerts",
+          "coverage",
+          "calls",
+          "utilization",
+          "outcomes",
+          "stalled",
+          "tool-calls",
+          "versions",
+          "skill-events",
+          "aggregate"
+        ]
+      },
+      "answered_at": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "unavailable"
+        ]
+      },
+      "reason": {
+        "type": "string"
+      },
+      "readings": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "subject",
+            "measure",
+            "value",
+            "state",
+            "source",
+            "observed_at"
+          ],
+          "properties": {
+            "subject": {
+              "type": "string"
+            },
+            "measure": {
+              "type": "string"
+            },
+            "value": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "object",
+                "null"
+              ]
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "observed",
+                "estimated",
+                "stale",
+                "unavailable",
+                "conflicting"
+              ]
+            },
+            "source": {
+              "type": "string"
+            },
+            "observed_at": {
+              "type": "string"
+            },
+            "last_known_value": {},
+            "last_known_at": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "basis": {
+              "type": "string",
+              "enum": [
+                "declared",
+                "measured"
+              ]
+            },
+            "age_seconds": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    }
+  }
+}
