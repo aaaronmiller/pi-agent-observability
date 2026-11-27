@@ -200,3 +200,41 @@ export function skillEventsAnswer(store: EventStore, skill?: string) {
     })),
   };
 }
+
+export const AGGREGATE_MEASURES = ["agent_count", "work_completed", "tokens_per_second"] as const;
+
+/** The three figures other projects ask for (REQ-129): agents running, runs that succeeded, and the latest tokens per second of each running agent added together. */
+export function aggregateAnswer(store: EventStore, ctx: Ctx) {
+  const events = byTime(store.allEvents());
+  const started = new Set<string>(), ended = new Set<string>();
+  const lastAt = new Map<string, string>();
+  for (const e of events) {
+    if (!e.session_id) continue;
+    if (e.name === "session.start") started.add(e.session_id);
+    if (e.name === "session.end") ended.add(e.session_id);
+    lastAt.set(e.session_id, e.occurred_at);
+  }
+  const running = [...started].filter((x) => !ended.has(x));
+  const latestOf = (evs: StoredEvent[]) => evs.reduce<string>((m, e) => (e.occurred_at > m ? e.occurred_at : m), "");
+  const done = events.filter((e) => e.name === "run.outcome" && (e.payload as any).outcome === "succeeded");
+  const tps = running.map((sid) => latestWith(events.filter((e) => e.session_id === sid), "tokens_per_second")).filter((e): e is StoredEvent => !!e);
+  const mk = (measure: string, value: number, evs: StoredEvent[], source: string): Reading & { age_seconds: number } => {
+    const observed_at = latestOf(evs) || new Date(ctx.nowMs).toISOString();
+    const r = applyStaleness(makeReading({ subject: "fleet", measure, value, state: "observed", source, observed_at }), ctx.nowMs, ctx.staleSeconds(source));
+    return { ...r, age_seconds: Math.max(0, Math.round((ctx.nowMs - Date.parse(observed_at)) / 1000)) };
+  };
+  const startEvents = events.filter((e) => e.name === "session.start" && running.includes(e.session_id ?? ""));
+  return {
+    readings: [
+      mk("agent_count", running.length, startEvents, "events"),
+      mk("work_completed", done.length, done, "events"),
+      mk("tokens_per_second", tps.reduce((t, e) => t + Number((e.payload as any).tokens_per_second), 0), tps, "events"),
+    ],
+  };
+}
+
+/** The same three, answered unavailable when the store cannot be read. */
+export function aggregateUnavailable(ctx: Ctx, reason: string) {
+  const at = new Date(ctx.nowMs).toISOString();
+  return { readings: AGGREGATE_MEASURES.map((m) => ({ ...makeReading({ subject: "fleet", measure: m, value: null, state: "unavailable", source: "events", observed_at: at, reason }), age_seconds: 0 })) };
+}

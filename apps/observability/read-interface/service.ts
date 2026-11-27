@@ -7,7 +7,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { EventStore } from "../db.js";
 import { partVersions } from "../versions.js";
 import { toolReport } from "./tool-calls.js";
-import { agentFiguresAnswer, alertsAnswer, callsAnswer, coverageAnswer, outcomesAnswer, sessionAnswer, skillEventsAnswer, stalledAnswer, utilizationAnswer, type Ctx } from "./answers.js";
+import { agentFiguresAnswer, alertsAnswer, callsAnswer, coverageAnswer, outcomesAnswer, aggregateAnswer, aggregateUnavailable, sessionAnswer, skillEventsAnswer, stalledAnswer, utilizationAnswer, type Ctx } from "./answers.js";
 
 export const READ_INTERFACE_VERSION = "1";
 
@@ -46,12 +46,14 @@ export function createReadService(o: ReadServiceOptions) {
       if (!tokenOk(bearer, o.token) && !(o.readOnlyTokens ?? []).some((t) => t.length >= 16 && tokenOk(bearer, t))) return json({ error: "unauthorized" }, 401);
       if (url.searchParams.has("token")) return json({ error: "a token in the address is refused; use the request header" }, 400);
       const q = url.pathname.replace(/^\/read\//, "");
-      if (!url.pathname.startsWith("/read/") || !["session", "agent-figures", "alerts", "coverage", "calls", "utilization", "outcomes", "stalled", "tool-calls", "versions", "skill-events"].includes(q)) return json({ error: "unknown question" }, 404);
+      if (!url.pathname.startsWith("/read/") || !["session", "agent-figures", "alerts", "coverage", "calls", "utilization", "outcomes", "stalled", "tool-calls", "versions", "skill-events", "aggregate"].includes(q)) return json({ error: "unknown question" }, 404);
       const base = { interface_version: READ_INTERFACE_VERSION, question: q, answered_at: new Date(now()).toISOString() };
       if (q === "versions") return json({ ...base, parts: partVersions({ root: o.partsRoot ?? null, eventsFile: o.eventsVersionFile }) });
       let store: EventStore;
       try { store = o.store(); } catch (e) {
-        return json({ ...base, state: "unavailable", reason: `store could not be read: ${(e as Error).message.slice(0, 120)}`, readings: [] });
+        const reason = `store could not be read: ${(e as Error).message.slice(0, 120)}`;
+        if (q === "aggregate") return json({ ...base, state: "unavailable", reason, ...aggregateUnavailable({ nowMs: now(), staleSeconds: () => 300 }, reason) });
+        return json({ ...base, state: "unavailable", reason, readings: [] });
       }
       const ctx: Ctx = { nowMs: now(), staleSeconds: o.staleSeconds ?? (() => 300), retention: o.retention, expectedPairs: o.expectedPairs };
       try {
@@ -63,6 +65,7 @@ export function createReadService(o: ReadServiceOptions) {
           case "outcomes": return json({ ...base, ...outcomesAnswer(store, ctx) });
           case "stalled": return json({ ...base, ...stalledAnswer(store) });
           case "tool-calls": return json({ ...base, ...toolReport(store, { session: s || undefined, from: url.searchParams.get("from") ?? undefined, to: url.searchParams.get("to") ?? undefined }) });
+          case "aggregate": return json({ ...base, ...aggregateAnswer(store, ctx) });
           case "skill-events": return json({ ...base, ...skillEventsAnswer(store, url.searchParams.get("skill") ?? undefined) });
           case "alerts": return json({ ...base, ...alertsAnswer(store) });
           case "coverage": return json({ ...base, ...coverageAnswer(store, ctx) });
