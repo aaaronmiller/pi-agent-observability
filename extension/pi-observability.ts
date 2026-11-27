@@ -6,6 +6,8 @@ import { SeqSource } from "../adapters/shared/producer-state.ts";
 import { machineIdOrUnavailable } from "../adapters/shared/machine-id.ts";
 import { redactValue } from "../adapters/shared/redact.ts";
 import { toEnvelopeForm, sessionClassOf } from "../adapters/shared/envelope-form.ts";
+import { CaptureBuffer } from "../adapters/shared/buffer.ts";
+import { defaultProducerState } from "../adapters/shared/producer-state.ts";
 import {
   truncateToBytes,
   MAX_TEXT_FIELD,
@@ -264,14 +266,12 @@ function createEventEnvelope<T>(
 // ━━ Event Queue Manager ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 class EventQueue {
-  private queue: any[] = [];
-  private maxQueueSize = 10000;
+  private buffer: CaptureBuffer;
   private flushTimer: NodeJS.Timeout | null = null;
   private backoffMs = 250;
   private maxBackoffMs = 5000;
   private isFlushing = false;
   private consecutiveFailures = 0;
-  private droppedEventsCount = 0;
   private getNextSeq: () => number;
 
   constructor(
@@ -282,43 +282,22 @@ class EventQueue {
     getNextSeq: () => number
   ) {
     this.getNextSeq = getNextSeq;
+    const limit = Number(process.env.OBS_CAPTURE_BUFFER_SIZE) || 50 * 1024 * 1024;
+    this.buffer = new CaptureBuffer(path.join(defaultProducerState().dir, "capture-buffer"), "pi-extension", {
+      limitBytes: limit, machineId: machineIdOrUnavailable(),
+      lossEvent: (l) => ({
+        envelope_version: "1", producer_id: "pi-extension", producer_epoch: seqSource?.epoch ?? 0, seq: this.getNextSeq(), source: "pi",
+        machine_id: l.machine_id, session_id: l.session_id || undefined, occurred_at: l.recorded_at, kind: "risk", name: "capture.loss", payload: { ...l },
+      }),
+    });
   }
 
   public push(event: any) {
-    if (this.queue.length >= this.maxQueueSize) {
-      this.queue.shift(); // Drop oldest
-      this.droppedEventsCount++;
-      if (this.droppedEventsCount === 1) {
-        const overflowError = this.createOverflowErrorEvent(event.session_id, event.cwd, event.pool, event.tags);
-        this.queue.push(overflowError);
-      }
-    }
-    this.queue.push(event);
-
-    if (this.queue.length >= 50) {
-      void this.flush();
-    } else {
-      this.scheduleFlush();
-    }
-  }
-
-  private createOverflowErrorEvent(sessionId: string, cwd: string, pool: string, tags: string[]): any {
-    return {
-      event_id: crypto.randomUUID(),
-      ts: new Date().toISOString(),
-      type: "error",
-      session_id: sessionId,
-      cwd: cwd,
-      pool: pool,
-      tags: tags,
-      payload: {
-        message: "Extension event queue overflowed. Oldest events dropped.",
-        where: "extension-queue",
-      },
-      // Allocate a real monotonic seq instead of -1 (which would collide on the
-      // server's (session_id, seq) UNIQUE index if overflow recurs).
-      seq: this.getNextSeq(),
-    };
+    // Written to the capture buffer (an owner-only file) and never waits on the store; a full buffer
+    // drops its oldest captures and records each loss (REQ-146).
+    this.buffer.append(toEnvelopeForm({ ...event, session_class: event.session_class ?? sessionClassOf(undefined) }, "pi"));
+    if (this.buffer.count() >= 50) void this.flush();
+    else this.scheduleFlush();
   }
 
   private scheduleFlush() {
@@ -330,10 +309,10 @@ class EventQueue {
   }
 
   public async flush() {
-    if (this.isFlushing || this.queue.length === 0) return;
+    if (this.isFlushing || this.buffer.count() === 0) return;
     this.isFlushing = true;
 
-    const batch = this.queue.slice(0, 50);
+    const batch = this.buffer.peek(50);
 
     try {
       const headers: Record<string, string> = {
@@ -346,25 +325,24 @@ class EventQueue {
       const response = await fetch(`${this.serverUrl}/events`, {
         method: "POST",
         headers,
-        body: JSON.stringify(batch.map((e: any) => toEnvelopeForm({ ...e, session_class: e.session_class ?? sessionClassOf(undefined) }, "pi"))),
+        body: JSON.stringify(batch),
       });
 
       if (!response.ok) {
         throw new Error(`HTTP error ${response.status}: ${response.statusText}`);
       }
 
-      // Success! Remove sent items from the queue
-      this.queue.splice(0, batch.length);
+      // The store took them: only now do they leave the buffer
+      this.buffer.ack(batch);
       this.consecutiveFailures = 0;
       this.backoffMs = 250;
-      this.droppedEventsCount = 0;
     } catch (err) {
       this.consecutiveFailures++;
       this.onPostFailed(err);
       this.backoffMs = Math.min(this.backoffMs * 2, this.maxBackoffMs);
     } finally {
       this.isFlushing = false;
-      if (this.queue.length > 0) {
+      if (this.buffer.count() > 0) {
         this.scheduleFlush();
       }
     }
@@ -375,7 +353,7 @@ class EventQueue {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
     }
-    if (this.queue.length > 0) {
+    if (this.buffer.count() > 0) {
       await this.flush();
     }
   }

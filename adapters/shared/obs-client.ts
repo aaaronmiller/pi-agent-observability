@@ -17,6 +17,9 @@ import { producerName, SeqSource } from "./producer-state.ts";
 import { machineIdOrUnavailable } from "./machine-id.ts";
 import { redactValue } from "./redact.ts";
 import { toEnvelopeForm, type SessionClass } from "./envelope-form.ts";
+import { CaptureBuffer, type CaptureLoss } from "./buffer.ts";
+import { defaultProducerState } from "./producer-state.ts";
+import { join } from "node:path";
 
 const OBS_SERVER = process.env.OBS_SERVER_URL ?? "http://127.0.0.1:43190";
 const OBS_TOKEN = process.env.OBS_AUTH_TOKEN ?? "";
@@ -153,7 +156,7 @@ export interface SessionInfo {
  */
 export class ObsClient {
   private seqCounters = new Map<string, number>();
-  private pending: ObsEventEnvelope[] = [];
+  private readonly buffer: CaptureBuffer;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private backoffMs = 250;
   private readonly maxBackoffMs = 5000;
@@ -167,9 +170,14 @@ export class ObsClient {
     private readonly serverUrl: string = OBS_SERVER,
     private readonly token: string = OBS_TOKEN,
     seqSource?: SeqSource,
+    bufferDir?: string,
   ) {
     // One start of this producer: the epoch rises, the sequence continues from the saved counter.
     this.seqSource = seqSource ?? new SeqSource(producerName(sessionInfo.pool || "adapter"));
+    const limit = Number(process.env.OBS_CAPTURE_BUFFER_SIZE) || 50 * 1024 * 1024;
+    this.buffer = new CaptureBuffer(bufferDir ?? join(defaultProducerState().dir, "capture-buffer"), this.seqSource.producerId, {
+      limitBytes: limit, machineId: this.machineId, lossEvent: (l) => this.lossEvent(l),
+    });
   }
 
   /** Read-only current seq for the active session. */
@@ -204,7 +212,7 @@ export class ObsClient {
       session_class: this.sessionInfo.session_class,
     };
 
-    this.pending.push(envelope as ObsEventEnvelope);
+    this.buffer.append(this.toWire(envelope as ObsEventEnvelope));
     this.scheduleFlush();
     return envelope;
   }
@@ -214,12 +222,24 @@ export class ObsClient {
     return toEnvelopeForm(e as any, this.sessionInfo.pool || "adapter");
   }
 
-  /** Force-send all pending events immediately. */
+  /** A capture loss, as a `risk` event with its own place in the sequence. */
+  private lossEvent(l: CaptureLoss): Record<string, unknown> {
+    return {
+      envelope_version: "1", producer_id: this.seqSource.producerId, producer_epoch: this.seqSource.epoch, seq: this.seqSource.next(),
+      source: this.sessionInfo.pool || "adapter", machine_id: l.machine_id, session_id: l.session_id || undefined, occurred_at: l.recorded_at,
+      kind: "risk", name: "capture.loss", payload: { ...l },
+    };
+  }
+
+  /** How many captured events are waiting for the store. */
+  buffered(): number { return this.buffer.count(); }
+
+  /** Force-send waiting events now. They leave the buffer only when the store has taken them. */
   async flush(): Promise<void> {
-    if (this.isFlushing || this.pending.length === 0) return;
+    if (this.isFlushing || this.buffer.count() === 0) return;
     this.isFlushing = true;
 
-    const batch = this.pending.splice(0, 50);
+    const batch = this.buffer.peek(50);
     try {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (this.token) headers["Authorization"] = `Bearer ${this.token}`;
@@ -227,29 +247,28 @@ export class ObsClient {
       const res = await fetch(`${this.serverUrl}/events`, {
         method: "POST",
         headers,
-        body: JSON.stringify(batch.map((e) => this.toWire(e))),
+        body: JSON.stringify(batch),
         // An unreachable host can hold a connect for over a minute; fail fast and let backoff retry.
         signal: AbortSignal.timeout(5000),
       });
 
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
 
+      this.buffer.ack(batch);
       this.consecutiveFailures = 0;
       this.backoffMs = 250;
     } catch (err) {
       this.consecutiveFailures++;
       console.error(`[obs-client] POST failed (attempt ${this.consecutiveFailures}):`, (err as Error).message);
       this.backoffMs = Math.min(this.backoffMs * 2, this.maxBackoffMs);
-      // Re-queue the batch for retry
-      this.pending.unshift(...batch);
     } finally {
       this.isFlushing = false;
     }
   }
 
   /**
-   * Drain all remaining events. Call on shutdown. With a deadline (ms), give up and drop what is left
-   * once it passes, so a one-shot hook never hangs on an unreachable server.
+   * Send everything waiting. With a deadline (ms), stop at it so a one-shot hook never hangs on an
+   * unreachable store; what is left stays in the buffer for the next adapter run (REQ-146), nothing is dropped.
    */
   async drain(deadlineMs?: number): Promise<void> {
     if (this.flushTimer) {
@@ -257,23 +276,22 @@ export class ObsClient {
       this.flushTimer = null;
     }
     const stopAt = deadlineMs === undefined ? Infinity : Date.now() + deadlineMs;
-    while (this.pending.length > 0) {
+    while (this.buffer.count() > 0) {
       if (Date.now() >= stopAt) {
-        console.error(`[obs-client] dropped ${this.pending.length} events: server unreachable`);
-        this.pending = [];
+        console.error(`[obs-client] kept ${this.buffer.count()} events in the buffer: server unreachable`);
         return;
       }
       await this.flush();
-      if (this.pending.length > 0) await new Promise(r => setTimeout(r, 200));
+      if (this.buffer.count() > 0) await new Promise(r => setTimeout(r, 200));
     }
   }
 
   private scheduleFlush(): void {
-    if (this.flushTimer || this.pending.length === 0) return;
+    if (this.flushTimer) return;
     this.flushTimer = setTimeout(() => {
       this.flushTimer = null;
       this.flush();
-    }, this.pending.length >= 10 ? 0 : this.backoffMs);
+    }, this.buffer.count() >= 10 ? 0 : this.backoffMs);
   }
 }
 
