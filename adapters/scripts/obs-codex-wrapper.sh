@@ -4,7 +4,7 @@
 # This script replaces the single notify entry so we don't lose
 # existing hooks when adding observability.
 #
-# Install in ~/.codex/config.toml:
+# Install in <home>/.codex/config.toml:
 #   notify = ["/path/to/obs-codex-wrapper.sh"]
 set -euo pipefail
 

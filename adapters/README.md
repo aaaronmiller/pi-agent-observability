@@ -8,11 +8,11 @@ All events from all agents land in the same SQLite database, so the **swimlane**
 
 | Agent | Mechanism | Events captured | Status |
 |-------|-----------|-----------------|--------|
-| **Pi** | Global extension (`~/.pi/agent/extensions/`) | Full lifecycle (16 event types) | ✅ Built-in |
+| **Pi** | Global extension (`<home>/.pi/agent/extensions/`) | Full lifecycle (16 event types) | ✅ Built-in |
 | **oh-my-pi** | Shares Pi's extension system | Full lifecycle | ✅ Auto (via Pi) |
-| **Claude Code** | `~/.claude/settings.json` hooks | Session, prompt, tool, compact, stop | ✅ adapter |
-| **Codex CLI** | `notify` hook in `~/.codex/config.toml` | Turn, usage, tool calls | ✅ adapter |
-| **Hermes Agent** | Shell hooks in `~/.hermes/config.yaml` | Session, LLM, API, tool, subagent | ✅ adapter |
+| **Claude Code** | `<home>/.claude/settings.json` hooks | Session, prompt, tool, compact, stop | ✅ adapter |
+| **Codex CLI** | `notify` hook in `<home>/.codex/config.toml` | Turn, usage, tool calls | ✅ adapter |
+| **Hermes Agent** | Shell hooks in `<home>/.hermes/config.yaml` | Session, LLM, API, tool, subagent | ✅ adapter |
 
 ## Quick Install
 
@@ -58,7 +58,7 @@ The server treats all events the same regardless of source — pool and agent_na
 
 ### Claude Code
 
-Add to `~/.claude/settings.json`:
+Add to `<home>/.claude/settings.json`:
 
 ```json
 {
@@ -81,17 +81,17 @@ Add to `~/.claude/settings.json`:
 
 ### Codex CLI
 
-Add to `~/.codex/config.toml`:
+Add to `<home>/.codex/config.toml`:
 
 ```toml
 notify = ["bun", "run", "/path/to/adapters/codex.ts"]
 ```
 
-Codex sends only the turn's prompt and final reply, so the adapter reads the served model, every tool call with its output, and the turn's token usage from the session rollout under `~/.codex/sessions` (or `$CODEX_HOME/sessions`). Each run is a separate process and gives up sending after four seconds, so an unreachable server never holds Codex up. `OBS_TAGS` and `DSCTL_RUN_ID` add tags, as for Claude Code.
+Codex sends only the turn's prompt and final reply, so the adapter reads the served model, every tool call with its output, and the turn's token usage from the session rollout under `<home>/.codex/sessions` (or `$CODEX_HOME/sessions`). Each run is a separate process and gives up sending after four seconds, so an unreachable server never holds Codex up. `OBS_TAGS` and `DSCTL_RUN_ID` add tags, as for Claude Code.
 
 ### Hermes Agent
 
-Add to `~/.hermes/config.yaml`:
+Add to `<home>/.hermes/config.yaml`:
 
 ```yaml
 hooks:

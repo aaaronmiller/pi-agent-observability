@@ -27,7 +27,7 @@ The image phase **always runs after** the raw plan is written.
 USER_PROMPT: $1
 ALL_ARGUMENTS: $ARGUMENTS
 PLAN_OUTPUT_DIRECTORY: `specs/`
-IMAGE_GENERATOR: `~/.claude/skills/vspec/scripts/generate_image.py`
+IMAGE_GENERATOR: `<home>/.claude/skills/vspec/scripts/generate_image.py`
 IMAGE_SIZE: `2048x1152` (wide 16:9 by default)
 IMAGE_QUALITY: `high`
 OUTPUT_IMAGE_FORMAT: `png`
@@ -113,7 +113,7 @@ IMAGE_MARKER_PREFIX: `vspec`
 
     **Primary method — parallel bash calls.** Fire every `generate_image.py` call at once as background jobs in a single shell invocation, then `wait` for all of them:
     ```bash
-    GEN=~/.claude/skills/vspec/scripts/generate_image.py
+    GEN=$HOME/.claude/skills/vspec/scripts/generate_image.py
     DIR=specs/<plan-name>
     uv run "$GEN" "<shared brief + hero composition>"      "$DIR/00-hero.png" &
     uv run "$GEN" "<shared brief + section-1 composition>" "$DIR/01-architecture.png" &

@@ -6,7 +6,7 @@
  * points (pre_tool_call, post_api_request, on_session_start, etc.) and
  * pipes JSON to the script's stdin.
  *
- * Install by adding to ~/.hermes/config.yaml:
+ * Install by adding to <home>/.hermes/config.yaml:
  *
  *   hooks:
  *     on_session_start:

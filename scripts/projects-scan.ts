@@ -14,7 +14,7 @@
  *   projects/<d>/tasks.md     unchecked "- [ ]" lines in the dossier task list
  *   masterplan master-tasks   blocks whose "- project:" names the dossier and whose status is open
  *   git                       one `status --porcelain=v2 --branch` and one `log -1` per root
- *   ~/.claude/projects        newest transcript in the folder Claude Code names after the root
+ *   <home>/.claude/projects        newest transcript in the folder Claude Code names after the root
  *   new_assignments/catalog.json  readiness and stage of an assignment with the same name
  *
  * Git health reads the last-fetched upstream only, so "behind" can be stale; a

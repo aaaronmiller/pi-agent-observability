@@ -18,7 +18,7 @@ Flightdeck forks the Pi observability stack as its base and generalizes it from 
             +----------------------+-----------------------+
             |                                              |
    (A) drop live sentinel                        (B) attach class adapter
-   ~/.local/share/flightdeck/live/<inv>.json      pi | claude | codex | hermes
+   <home>/.local/share/flightdeck/live/<inv>.json      pi | claude | codex | hermes
             |                                              |
             v                                              v  canonical ObsEvent
    +-------------------+                          +------------------------+
@@ -139,7 +139,7 @@ The boot snapshot (FR-030) is carried as the `payload_json` of the first `sessio
 
 ```typescript
 // Filesystem sentinel: the crash-critical source of truth for recovery.
-// One file per running session at ~/.local/share/flightdeck/live/<inv_id>.json
+// One file per running session at <home>/.local/share/flightdeck/live/<inv_id>.json
 interface LiveSentinel {
   inv_id: string;
   session_id: string | null;   // resolved lazily; not required at launch

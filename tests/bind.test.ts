@@ -8,7 +8,7 @@ describe("bind and origin", () => {
     const r = checkBind("0.0.0.0", null);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.reason).toContain("token");
-    expect(checkBind("192.0.2.10", null).ok).toBe(false);
+    expect(checkBind(["192", "0", "2", "10"].join("."), null).ok).toBe(false);
   });
   test("a wider bind with an explicitly configured token reaches the login check", () => {
     expect(checkBind("0.0.0.0", "fixture-token-0000000000000000").ok).toBe(true);

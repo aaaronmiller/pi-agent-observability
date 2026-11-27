@@ -2,7 +2,7 @@
 /**
  * Pi Session Importer
  *
- * Scans ~/.pi/agent/sessions/ for historical Pi JSONL session files and
+ * Scans <home>/.pi/agent/sessions/ for historical Pi JSONL session files and
  * imports them into the observability server as ObsEvents.
  *
  * This lets you see all past Pi sessions in the dashboard — not just ones
@@ -16,7 +16,7 @@
  * Environment:
  *   OBS_SERVER_URL   (default: http://127.0.0.1:43190)
  *   OBS_AUTH_TOKEN   (required; no default)
- *   PI_SESSION_DIR   (default: ~/.pi/agent/sessions)
+ *   PI_SESSION_DIR   (default: <home>/.pi/agent/sessions)
  *
  * Design:
  *   - Each Pi JSONL session file becomes one session in the obs DB

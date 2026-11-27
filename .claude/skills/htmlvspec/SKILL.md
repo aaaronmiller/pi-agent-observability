@@ -31,7 +31,7 @@ PLAN_OUTPUT_DIRECTORY: `specs/`
 PLAN_SLUG: kebab-case name derived from the plan topic (e.g. `in-memory-ttl-lru-cache`)
 HTML_OUTPUT: `specs/htmlvspec-<PLAN_SLUG>.html`  — **the filename MUST always begin with the `htmlvspec-` prefix**
 IMAGE_DIR: `specs/htmlvspec-<PLAN_SLUG>/`  — sibling directory matching the HTML filename (same `htmlvspec-` prefix)
-IMAGE_GENERATOR: `~/.claude/skills/htmlvspec/scripts/generate_image.py`
+IMAGE_GENERATOR: `<home>/.claude/skills/htmlvspec/scripts/generate_image.py`
 IMAGE_SIZE: `2048x1152` (wide 16:9 by default)
 IMAGE_QUALITY: `high`
 HERO_IMAGE_NAME: `00-hero.png`
@@ -115,7 +115,7 @@ fine-grained implementation detail lives here.
 
    **Pattern A — one Bash call, every image as a background job, then `wait`:**
    ```bash
-   GEN=~/.claude/skills/htmlvspec/scripts/generate_image.py
+   GEN=$HOME/.claude/skills/htmlvspec/scripts/generate_image.py
    DIR=specs/htmlvspec-<PLAN_SLUG>     # matches the htmlvspec- prefix of the .html file
    uv run "$GEN" "<brief + hero composition>"      "$DIR/00-hero.png" &
    uv run "$GEN" "<brief + section-1 composition>" "$DIR/01-solution-approach.png" &

@@ -18,7 +18,7 @@ Simply pass the `-e` or `--extension` flag to load the extension:
 pi -e ./extension/pi-observability.ts
 ```
 
-Alternatively, add the path to your local `~/.pi/agent/settings.json`:
+Alternatively, add the path to your local `<home>/.pi/agent/settings.json`:
 
 ```json
 {

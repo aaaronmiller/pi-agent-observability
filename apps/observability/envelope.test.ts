@@ -3,7 +3,7 @@ import { createDb, prepare, toRow } from "./db.js";
 import { fromDurableEnvelope, isDurableEnvelope } from "./envelope.js";
 
 const base = {
-  producerId: "da-core@big-surface",
+  producerId: "da-core@machine-a",
   producerEpoch: 3,
   seq: 7,
   occurredAt: "2026-11-22T19:00:00.000Z",
@@ -29,7 +29,7 @@ describe("durable-agent envelope intake", () => {
 
   test("maps the envelope onto the event columns and keeps every field under payload.envelope", () => {
     const e: any = fromDurableEnvelope(base, "2026-11-22T19:00:01.000Z");
-    expect(e.event_id).toBe("da-core@big-surface:3:7");
+    expect(e.event_id).toBe("da-core@machine-a:3:7");
     expect(e.seq).toBe(3_000_000_007);
     expect(e.type).toBe("tool_call");
     expect(e.session_id).toBe("run-42");

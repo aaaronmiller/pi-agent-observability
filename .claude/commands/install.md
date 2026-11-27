@@ -12,7 +12,7 @@ Walk a fresh clone of `pi-agent-observability` from "just got pulled down" to "r
 
 PACKAGES: `extension/`, `apps/observability/`, `apps/steelman/server/`, `apps/steelman/web/` — the four `bun install` targets
 PORTS: `43190` obs · `45210` Steelman API · `51730` Steelman web
-PI_AUTH_FILE: `~/.pi/agent/auth.json`
+PI_AUTH_FILE: `<home>/.pi/agent/auth.json`
 STEELMAN_MODEL: `gemini-3.5-flash` on provider `google` — the product agent's default, set via `STEELMAN_AGENT_MODEL` / `STEELMAN_AGENT_MODEL_PROVIDER`; needs `GEMINI_API_KEY` or `pi /login`
 ENV_SAMPLE: `.env.sample` — copy to `.env` to override any default
 
@@ -41,7 +41,7 @@ ENV_SAMPLE: `.env.sample` — copy to `.env` to override any default
 - For items requiring user input, ask the user with a sensible default.
 - Do NOT read or display API key values — only confirm whether they're set.
 - Do NOT start any servers, daemons, or watchers. Verification is read-only.
-- Do NOT modify `~/.pi/agent/auth.json` or `~/.pi/agent/models.json` — those are user-scoped pi config.
+- Do NOT modify `<home>/.pi/agent/auth.json` or `<home>/.pi/agent/models.json` — those are user-scoped pi config.
 
 ## Workflow
 
@@ -76,7 +76,7 @@ command -v curl    >/dev/null 2>&1 && echo "✓ curl"                       || e
 The Pi agent needs to be authenticated with at least one provider before any observed run will produce useful events. The default model is Google `gemini-3.5-flash` (set by Steelman via `STEELMAN_AGENT_MODEL` / `STEELMAN_AGENT_MODEL_PROVIDER`) — so `GEMINI_API_KEY` (or `pi /login` with Google) is what it needs out of the box.
 
 ```bash
-test -f ~/.pi/agent/auth.json && echo "✓ ~/.pi/agent/auth.json exists" || echo "⚠ no pi auth file — run \`pi /login\` to set up a provider before running an observed agent"
+test -f $HOME/.pi/agent/auth.json && echo "✓ $HOME/.pi/agent/auth.json exists" || echo "⚠ no pi auth file — run \`pi /login\` to set up a provider before running an observed agent"
 pi --list-models 2>/dev/null | head -3 && echo "✓ pi can list models" || echo "⚠ \`pi --list-models\` failed — auth or PATH issue"
 ```
 

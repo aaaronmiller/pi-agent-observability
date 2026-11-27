@@ -9,7 +9,7 @@
  * each call rebuilds the session from the payload, and model and token usage are read from the tail
  * of the session transcript the payload points at.
  *
- * Install: add this command under each hook point in ~/.claude/settings.json (adapters/install.sh does it):
+ * Install: add this command under each hook point in <home>/.claude/settings.json (adapters/install.sh does it):
  *
  *   "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "Stop", "SessionEnd":
  *     [{ "matcher": "", "hooks": [{ "type": "command", "command": "bun run /path/to/adapters/claude-code.ts", "timeout": 5 }] }]

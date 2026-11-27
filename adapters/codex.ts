@@ -9,11 +9,11 @@
  *    "input-messages":["..."],"last-assistant-message":"..."}
  *
  * That payload has no model, tokens or tool calls, so the adapter reads them from the session's
- * rollout transcript (~/.codex/sessions/YYYY/MM/DD/rollout-*-<thread-id>.jsonl): turn_context gives
+ * rollout transcript (<home>/.codex/sessions/YYYY/MM/DD/rollout-*-<thread-id>.jsonl): turn_context gives
  * the served model, function_call and custom_tool_call give the tool calls and their outputs, and
  * token_count gives usage. Every run is a fresh process, so nothing is kept in memory between turns.
  *
- * Install, in ~/.codex/config.toml:
+ * Install, in <home>/.codex/config.toml:
  *   notify = ["bun", "run", "/path/to/adapters/codex.ts"]
  *
  * Environment:
@@ -22,7 +22,7 @@
  *   OBS_POOL         (default: codex-cli)
  *   OBS_TAGS         comma-separated tags added to every event (for example a task id: MT-152)
  *   DSCTL_RUN_ID     when set by a delegated run, added as the tag run:<id>
- *   CODEX_HOME       where Codex keeps sessions (default: ~/.codex)
+ *   CODEX_HOME       where Codex keeps sessions (default: <home>/.codex)
  *
  * The script never blocks Codex: failures go to stderr, sending gives up after a few seconds, and
  * the exit status is 0.

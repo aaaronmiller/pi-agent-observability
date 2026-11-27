@@ -99,7 +99,7 @@ if [ -f "${REPO}/extension/pi-observability.ts" ] && [ -d "${HOME}/.pi/agent" ];
   ln -sf "${REPO}/extension/pi-observability.ts" "${PI_EXT_DIR}/pi-observability.ts"
   echo "✓ pi-observability extension symlinked into ${PI_EXT_DIR}"
 else
-  echo "• skip extension install (repo extension or ~/.pi/agent not found here)"
+  echo "• skip extension install (repo extension or <home>/.pi/agent not found here)"
 fi
 
 # --- 5. verify --------------------------------------------------------------

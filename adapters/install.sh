@@ -318,7 +318,7 @@ install_oh_my_pi() {
     return
   fi
 
-  # oh-my-pi shares the same ~/.pi/agent/extensions/ directory as pi
+  # oh-my-pi shares the same <home>/.pi/agent/extensions/ directory as pi
   # so the global symlink installed above covers it
   ok "oh-my-pi shares pi's extension system — already covered by global install above"
 }

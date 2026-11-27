@@ -7,7 +7,7 @@ import { ObsClient } from "./shared/obs-client.ts";
 
 const THREAD = "01a203b8-1c5f-75e2-b447-911c97ab8f31";
 
-/** Records in the shape Codex 0.171 writes to ~/.codex/sessions rollouts. */
+/** Records in the shape Codex 0.171 writes to <home>/.codex/sessions rollouts. */
 function rollout(turns: { id: string; model: string; calls: [string, string, string][]; tokens: number[] }[]): string {
   const lines: unknown[] = [
     { type: "session_meta", payload: { id: THREAD, cli_version: "0.171.0", model_provider: "openai", cwd: "/w" } },
