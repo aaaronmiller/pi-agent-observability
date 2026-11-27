@@ -38,7 +38,9 @@
     "branch.navigate",
     "error.raised",
     "custom.event",
-    "recovery.restart"
+    "recovery.restart",
+    "skill.loaded",
+    "skill.outcome"
   ],
   "fields": [
     "envelope_version",

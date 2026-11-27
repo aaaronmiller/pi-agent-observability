@@ -47,7 +47,8 @@ fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 const AUTH_TOKEN: string | null = process.env[settingValue<string>(settingsResult.settings, "access_token_variable")] || null;
 const bindCheck = checkBind(HOST, AUTH_TOKEN);
 if (!bindCheck.ok) { console.error(`  refusing to start: ${bindCheck.reason}`); process.exit(1); }
-const access = createAccess({ token: AUTH_TOKEN, loopbackOnly: ["127.0.0.1", "::1", "localhost"].includes(HOST) });
+const READ_ONLY_TOKENS = (process.env[`${settingValue<string>(settingsResult.settings, "access_token_variable")}_READ_ONLY`] ?? "").split(",").map((t) => t.trim()).filter(Boolean);
+const access = createAccess({ token: AUTH_TOKEN, readOnlyTokens: READ_ONLY_TOKENS, loopbackOnly: ["127.0.0.1", "::1", "localhost"].includes(HOST) });
 if (!AUTH_TOKEN) console.error(`  no access token is set in ${settingValue<string>(settingsResult.settings, "access_token_variable")}: every request that needs access will be refused`);
 const VERSION = "0.1.0";
 
@@ -60,7 +61,7 @@ const eventStore = openEventStore(process.env.OBS_EVENT_STORE ?? settingValue<st
 new WatchdogRunner(eventStore, allRules(settingValue<number>(settingsResult.settings, "alert_time"), settingValue<any[]>(settingsResult.settings, "source_list"), { toolFailureRepeat: settingValue<any>(settingsResult.settings, "tool_failure_repeat"), providerErrorBurst: settingValue<any>(settingsResult.settings, "provider_error_burst"), contextSharePercent: settingValue<number>(settingsResult.settings, "context_share_no_compaction") })).start();
 setInterval(() => { void deliverAlerts(eventStore, settingValue<string | null>(settingsResult.settings, "living_documents_intake_address")).catch(() => {}); }, 30_000).unref?.();
 
-const readService = createReadService({ partsRoot: process.env.OBS_PARTS_ROOT || null, eventsVersionFile: path.join(import.meta.dir, "VERSION"), store: () => eventStore, staleSeconds: staleSecondsFrom(settingValue<any[]>(settingsResult.settings, "source_list")), token: AUTH_TOKEN, expectedPairs: settingValue<any>(settingsResult.settings, "expected_pairs"), retention: { value: settingValue(settingsResult.settings, "retention"), standing: settingsResult.settings.retention.standing } });
+const readService = createReadService({ partsRoot: process.env.OBS_PARTS_ROOT || null, eventsVersionFile: path.join(import.meta.dir, "VERSION"), store: () => eventStore, staleSeconds: staleSecondsFrom(settingValue<any[]>(settingsResult.settings, "source_list")), token: AUTH_TOKEN, readOnlyTokens: READ_ONLY_TOKENS, expectedPairs: settingValue<any>(settingsResult.settings, "expected_pairs"), retention: { value: settingValue(settingsResult.settings, "retention"), standing: settingsResult.settings.retention.standing } });
 
 const db: Database = createDb(DB_PATH);
 const q = prepare(db);
@@ -286,6 +287,11 @@ async function handle(req: Request): Promise<Response> {
   // ── Auth wall for everything else ──────────────────────────────────────
   if (!checkAuth(req)) {
     return jsonResponse({ error: "unauthorized" }, 401);
+  }
+  // A read-only credential reads and never writes: every method but GET needs the full credential.
+  if (method !== "GET" && method !== "HEAD") {
+    const w = access.checkWrite(req);
+    if (!w.ok) return jsonResponse({ error: w.reason === "read_only" ? "this credential is read-only" : "unauthorized" }, w.reason === "read_only" ? 403 : 401);
   }
 
   // ── POST /events ───────────────────────────────────────────────────────

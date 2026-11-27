@@ -1,0 +1,15 @@
+{
+  "events": [
+    { "kind": "delegation", "name": "delivery.sent", "payload": { "delivery_id": "d1" } },
+    { "kind": "placement", "name": "role.changed", "payload": { "role": "role-a" } },
+    { "kind": "placement", "name": "team.changed", "payload": { "team": "team-a" } },
+    { "kind": "placement", "name": "job_definition.changed", "payload": { "job": "job-a" } },
+    { "kind": "placement", "name": "schedule.changed", "payload": { "schedule": "schedule-a" } },
+    { "kind": "placement", "name": "active_set.changed", "payload": { "set": "set-a" } }
+  ],
+  "skill_events": [
+    { "name": "skill.loaded", "payload": { "skill": "skill-a", "session": "s1" }, "at": "2026-11-27T10:00:00.000Z" },
+    { "name": "skill.outcome", "payload": { "skill": "skill-a", "outcome": "succeeded" }, "at": "2026-11-27T10:05:00.000Z" },
+    { "name": "skill.loaded", "payload": { "skill": "skill-b", "session": "s2" }, "at": "2026-11-27T10:06:00.000Z" }
+  ]
+}

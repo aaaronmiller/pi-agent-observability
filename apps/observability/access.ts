@@ -25,18 +25,29 @@ const safeEqual = (a: string, b: string) => {
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
-export function createAccess(o: { token: string | null; loopbackOnly?: boolean }) {
+export function createAccess(o: { token: string | null; loopbackOnly?: boolean; readOnlyTokens?: string[] }) {
   const sessions = new Set<string>();
+  // A read-only credential may read and never write; one shorter than the minimum is ignored.
+  const readOnly = (o.readOnlyTokens ?? []).filter((t) => t.length >= MIN_TOKEN_LENGTH && t !== o.token);
+  const level = (req: Request): "full" | "read" | null => {
+    const b = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? null;
+    if (b && o.token && safeEqual(b, o.token)) return "full";
+    if (b && readOnly.some((t) => safeEqual(b, t))) return "read";
+    const c = /(?:^|;\s*)obs_session=([A-Za-z0-9_-]+)/.exec(req.headers.get("cookie") ?? "")?.[1] ?? null;
+    return c && sessions.has(c) ? "full" : null;
+  };
   const bearer = (req: Request) => /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? null;
   const cookie = (req: Request) => /(?:^|;\s*)obs_session=([A-Za-z0-9_-]+)/.exec(req.headers.get("cookie") ?? "")?.[1] ?? null;
   return {
     /** Header or session cookie. A token in the address is never looked at. */
     check(req: Request): { ok: boolean } {
       if (!o.token) return { ok: false };
-      const b = bearer(req);
-      if (b && safeEqual(b, o.token)) return { ok: true };
-      const c = cookie(req);
-      return { ok: !!c && sessions.has(c) };
+      return { ok: level(req) !== null };
+    },
+    /** Writes need the full credential; a read-only one is refused at the intake. */
+    checkWrite(req: Request): { ok: true } | { ok: false; reason: "read_only" | "unauthorized" } {
+      const l = o.token ? level(req) : null;
+      return l === "full" ? { ok: true } : { ok: false, reason: l === "read" ? "read_only" : "unauthorized" };
     },
     login(req: Request): Response {
       const b = bearer(req);

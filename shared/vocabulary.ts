@@ -37,6 +37,8 @@ export const EVENT_NAMES: EventNameRow[] = [
   n("event.unknown_kind", "risk"),
   n("recovery.recovered", "recovery"),
   n("recovery.record", "recovery"),
+  n("skill.loaded", "discovery"),
+  n("skill.outcome", "discovery"),
   n("agent.start", "discovery"),
   n("agent.end", "discovery"),
   n("turn.start", "discovery"),

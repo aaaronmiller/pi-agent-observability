@@ -182,3 +182,15 @@ export function contentByLocator(locator: string, resolve: LocatorResolver, at: 
   const text = resolve({ harness: m[1], session_id: m[2], position: Number(m[3]) });
   return text === null ? unavailable("the session's own record could not be read") : makeReading({ subject: locator, measure: "content", value: text, state: "observed", source: "session-log", observed_at: at });
 }
+
+/** Skill load and outcome events (REQ-123), in producer order, for one skill or all. */
+export function skillEventsAnswer(store: EventStore, skill?: string) {
+  const rows = store.allEvents().filter((e) => (e.name === "skill.loaded" || e.name === "skill.outcome") && (!skill || (e.payload as any).skill === skill));
+  rows.sort((a, b) => a.occurred_at.localeCompare(b.occurred_at) || a.seq - b.seq);
+  return {
+    events: rows.map((e) => ({
+      name: e.name, skill: (e.payload as any).skill ?? null, outcome: (e.payload as any).outcome ?? null, session: (e.payload as any).session ?? null,
+      occurred_at: e.occurred_at, source: e.source, state: "observed" as const,
+    })),
+  };
+}
