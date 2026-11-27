@@ -6,6 +6,10 @@
  */
 
 import { Database } from "bun:sqlite";
+import { chmodSync, lstatSync } from "node:fs";
+import { dirname } from "node:path";
+import { ensureOwnerDir } from "../../adapters/shared/safe-fs.js";
+import type { EnvelopeEvent, RefusalReason } from "../../shared/envelope.js";
 import type { ObsEvent, SessionSummary, HealthResponse } from "../../shared/types.js";
 
 // ─── Schema ─────────────────────────────────────────────────────────────────
@@ -388,4 +392,136 @@ export function rowToEvent(row: any): ObsEvent {
     payload,
     seq: row.seq,
   } as ObsEvent;
+}
+
+
+// ─── The event store (producer, epoch and sequence; data-model.md Event) ─────
+//
+// A new file in owner-only local state. The old store file is never read, changed or removed (H-13).
+
+const EVENT_SCHEMA = `
+CREATE TABLE IF NOT EXISTS events (
+  producer_id      TEXT NOT NULL,
+  producer_epoch   INTEGER NOT NULL,
+  seq              INTEGER NOT NULL,
+  envelope_version TEXT NOT NULL,
+  source           TEXT NOT NULL,
+  machine_id       TEXT NOT NULL,
+  harness          TEXT,
+  session_id       TEXT,
+  project_id       TEXT,
+  task_id          TEXT,
+  occurred_at      TEXT NOT NULL,
+  received_at      TEXT NOT NULL,
+  kind             TEXT NOT NULL,
+  name             TEXT NOT NULL,
+  semconv_version  TEXT,
+  payload_json     TEXT NOT NULL,
+  locator          TEXT,
+  rebuilt          INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (producer_id, producer_epoch, seq)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_ev_session ON events(session_id);
+CREATE INDEX IF NOT EXISTS idx_ev_source ON events(source, received_at);
+CREATE INDEX IF NOT EXISTS idx_ev_name ON events(name);
+CREATE TABLE IF NOT EXISTS refusals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, refusal_reason TEXT NOT NULL,
+  envelope_version TEXT, received_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS unknown_kinds (
+  source TEXT NOT NULL, kind_given TEXT NOT NULL, count INTEGER NOT NULL, first_at TEXT NOT NULL, last_at TEXT NOT NULL,
+  PRIMARY KEY (source, kind_given)
+);
+CREATE TABLE IF NOT EXISTS alerts (
+  alert_id TEXT PRIMARY KEY, rule TEXT NOT NULL, subject TEXT NOT NULL, raised_at TEXT NOT NULL,
+  delivery_state TEXT NOT NULL DEFAULT 'pending', delivered_at TEXT, closed_at TEXT
+);
+`;
+
+export type StoredEvent = EnvelopeEvent & { received_at: string };
+export type RefusalRow = { source: string; refusal_reason: RefusalReason; envelope_version: string | null; received_at: string };
+export type AlertRow = { alert_id: string; rule: string; subject: string; raised_at: string; delivery_state: "pending" | "delivered" | "not_delivered"; delivered_at: string | null };
+
+export interface EventStore {
+  insert(e: EnvelopeEvent, receivedAt: string): "accepted" | "ignored";
+  countEvents(): number;
+  allEvents(): StoredEvent[];
+  eventsOfSession(sessionId: string): StoredEvent[];
+  recordRefusal(r: RefusalRow): void;
+  refusals(): RefusalRow[];
+  countUnknownKind(source: string, kind: string, at: string): void;
+  unknownKinds(): { source: string; kind_given: string; count: number; first_at: string; last_at: string }[];
+  insertAlert(a: AlertRow): boolean;
+  openAlert(rule: string, subject: string): AlertRow | null;
+  openAlertsOfRule(rule: string): AlertRow[];
+  closeAlert(id: string, at: string): void;
+  alerts(): AlertRow[];
+  setAlertDelivery(id: string, state: AlertRow["delivery_state"], at: string | null): void;
+  db: Database;
+  close(): void;
+}
+
+function toStored(r: any): StoredEvent {
+  const e: any = {
+    envelope_version: r.envelope_version, producer_id: r.producer_id, producer_epoch: r.producer_epoch, seq: r.seq,
+    source: r.source, machine_id: r.machine_id, occurred_at: r.occurred_at, received_at: r.received_at, kind: r.kind,
+    name: r.name, payload: JSON.parse(r.payload_json), rebuilt: r.rebuilt === 1,
+  };
+  for (const k of ["harness", "session_id", "project_id", "task_id", "semconv_version", "locator"]) if (r[k] !== null) e[k] = r[k];
+  return e;
+}
+
+export function openEventStore(path: string): EventStore {
+  ensureOwnerDir(dirname(path));
+  try { if (lstatSync(path).isSymbolicLink()) throw new Error("store file is a link"); } catch (e) {
+    if ((e as Error).message.includes("link")) throw e;
+  }
+  const db = new Database(path);
+  try { chmodSync(path, 0o600); } catch { /* the folder is owner-only already */ }
+  db.run("PRAGMA journal_mode = WAL");
+  db.run("PRAGMA busy_timeout = 5000");
+  db.run(EVENT_SCHEMA);
+  const ins = db.query(`INSERT OR IGNORE INTO events
+    (producer_id, producer_epoch, seq, envelope_version, source, machine_id, harness, session_id, project_id, task_id,
+     occurred_at, received_at, kind, name, semconv_version, payload_json, locator, rebuilt)
+    VALUES ($producer_id, $producer_epoch, $seq, $envelope_version, $source, $machine_id, $harness, $session_id, $project_id, $task_id,
+     $occurred_at, $received_at, $kind, $name, $semconv_version, $payload_json, $locator, $rebuilt)`);
+  return {
+    db,
+    insert(e, receivedAt) {
+      const r = ins.run({
+        $producer_id: e.producer_id, $producer_epoch: e.producer_epoch, $seq: e.seq, $envelope_version: e.envelope_version,
+        $source: e.source, $machine_id: e.machine_id, $harness: e.harness ?? null, $session_id: e.session_id ?? null,
+        $project_id: e.project_id ?? null, $task_id: e.task_id ?? null, $occurred_at: e.occurred_at, $received_at: receivedAt,
+        $kind: e.kind, $name: e.name, $semconv_version: e.semconv_version ?? null, $payload_json: JSON.stringify(e.payload),
+        $locator: e.locator ?? null, $rebuilt: e.rebuilt ? 1 : 0,
+      } as any);
+      return r.changes > 0 ? "accepted" : "ignored";
+    },
+    countEvents: () => (db.query("SELECT COUNT(*) AS n FROM events").get() as any).n,
+    allEvents: () => (db.query("SELECT * FROM events ORDER BY producer_id, producer_epoch, seq").all() as any[]).map(toStored),
+    eventsOfSession: (id) => (db.query("SELECT * FROM events WHERE session_id = $id ORDER BY producer_id, producer_epoch, seq").all({ $id: id } as any) as any[]).map(toStored),
+    recordRefusal(r) {
+      db.query("INSERT INTO refusals (source, refusal_reason, envelope_version, received_at) VALUES ($s, $r, $v, $t)")
+        .run({ $s: r.source, $r: r.refusal_reason, $v: r.envelope_version, $t: r.received_at } as any);
+    },
+    refusals: () => (db.query("SELECT source, refusal_reason, envelope_version, received_at FROM refusals ORDER BY id").all() as any[]),
+    countUnknownKind(source, kind, at) {
+      db.query(`INSERT INTO unknown_kinds (source, kind_given, count, first_at, last_at) VALUES ($s, $k, 1, $t, $t)
+        ON CONFLICT(source, kind_given) DO UPDATE SET count = count + 1, last_at = excluded.last_at`).run({ $s: source, $k: kind, $t: at } as any);
+    },
+    unknownKinds: () => db.query("SELECT source, kind_given, count, first_at, last_at FROM unknown_kinds ORDER BY source, kind_given").all() as any[],
+    insertAlert(a) {
+      return db.query("INSERT OR IGNORE INTO alerts (alert_id, rule, subject, raised_at, delivery_state, delivered_at) VALUES ($i, $r, $s, $t, $d, $x)")
+        .run({ $i: a.alert_id, $r: a.rule, $s: a.subject, $t: a.raised_at, $d: a.delivery_state, $x: a.delivered_at } as any).changes > 0;
+    },
+    openAlert: (rule, subject) => (db.query("SELECT * FROM alerts WHERE rule = $r AND subject = $s AND closed_at IS NULL LIMIT 1").get({ $r: rule, $s: subject } as any) as any) ?? null,
+    openAlertsOfRule: (rule) => db.query("SELECT alert_id, rule, subject, raised_at, delivery_state, delivered_at FROM alerts WHERE rule = $r AND closed_at IS NULL").all({ $r: rule } as any) as any[],
+    closeAlert(id, at) { db.query("UPDATE alerts SET closed_at = $t WHERE alert_id = $i").run({ $t: at, $i: id } as any); },
+    alerts: () => db.query("SELECT alert_id, rule, subject, raised_at, delivery_state, delivered_at FROM alerts ORDER BY raised_at, alert_id").all() as any[],
+    setAlertDelivery(id, state, at) {
+      db.query("UPDATE alerts SET delivery_state = $s, delivered_at = $t WHERE alert_id = $i").run({ $s: state, $t: at, $i: id } as any);
+    },
+    close: () => db.close(),
+  };
 }

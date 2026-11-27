@@ -13,6 +13,9 @@
  *   OBS_AUTH_TOKEN   (default: devtoken)
  */
 
+import { producerName, SeqSource } from "./producer-state.ts";
+import { machineIdOrUnavailable } from "./machine-id.ts";
+
 const OBS_SERVER = process.env.OBS_SERVER_URL ?? "http://127.0.0.1:43190";
 const OBS_TOKEN = process.env.OBS_AUTH_TOKEN ?? "devtoken";
 
@@ -42,6 +45,9 @@ export interface ObsEventEnvelope<P = unknown> {
   model?: string;
   payload: P;
   seq: number;
+  producer_id?: string;
+  producer_epoch?: number;
+  machine_id?: string;
 }
 
 export interface UsageSummary {
@@ -148,12 +154,18 @@ export class ObsClient {
   private readonly maxBackoffMs = 5000;
   private consecutiveFailures = 0;
   private isFlushing = false;
+  private readonly seqSource: SeqSource;
+  private readonly machineId = machineIdOrUnavailable();
 
   constructor(
     private sessionInfo: SessionInfo,
     private readonly serverUrl: string = OBS_SERVER,
     private readonly token: string = OBS_TOKEN,
-  ) {}
+    seqSource?: SeqSource,
+  ) {
+    // One start of this producer: the epoch rises, the sequence continues from the saved counter.
+    this.seqSource = seqSource ?? new SeqSource(producerName(sessionInfo.pool || "adapter"));
+  }
 
   /** Read-only current seq for the active session. */
   get seq(): number {
@@ -163,10 +175,9 @@ export class ObsClient {
   /** Build and queue an event. Returns the constructed envelope. */
   emit<P>(type: ObsEventType, payload: P): ObsEventEnvelope<P> {
     const sid = this.sessionInfo.session_id;
-    // Hook adapters run one short process per event, so a counter that starts at 0 collides with the
-    // previous process on UNIQUE(session_id, seq) and the server silently ignores the event.
-    // Start each process at the current time in microseconds: unique across processes, still ordered.
-    const seq = this.seqCounters.get(sid) ?? Date.now() * 1000;
+    // The sequence comes from the saved producer state: it rises by one per event, is written before the
+    // event is buffered, and continues across the short-lived processes of the hook adapters.
+    const seq = this.seqSource.next();
     this.seqCounters.set(sid, seq + 1);
 
     const envelope: ObsEventEnvelope<P> = {
@@ -182,6 +193,9 @@ export class ObsClient {
       model: this.sessionInfo.model,
       payload,
       seq,
+      producer_id: this.seqSource.producerId,
+      producer_epoch: this.seqSource.epoch,
+      machine_id: this.machineId,
     };
 
     this.pending.push(envelope as ObsEventEnvelope);

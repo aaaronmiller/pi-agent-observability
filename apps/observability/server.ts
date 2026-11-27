@@ -12,6 +12,12 @@ import { createDb, prepare, toRow, toSessionRow, rowToSession, rowToEvent } from
 import { MAX_REQUEST_BYTES } from "../../shared/types.js";
 import type { ObsEvent } from "../../shared/types.js";
 import { fromDurableEnvelope, isDurableEnvelope } from "./envelope.js";
+import { openEventStore } from "./db.js";
+import { ingestBatch } from "./intake.js";
+import { loadSettings, settingValue } from "./settings.js";
+import { WatchdogRunner } from "./watchdog/runner.js";
+import { allRules } from "./watchdog/rules.js";
+import { MAX_BATCH } from "../../shared/envelope.js";
 
 // ─── Config ─────────────────────────────────────────────────────────────────
 
@@ -35,6 +41,14 @@ const VERSION = "0.1.0";
 const OPEN_URL = `http://${HOST}:${PORT}/?token=${encodeURIComponent(AUTH_TOKEN)}`;
 
 // ─── Init ───────────────────────────────────────────────────────────────────
+
+const settingsResult = loadSettings({ file: process.env.OBS_SETTINGS_FILE });
+if (!settingsResult.ok) { console.error(`  settings refused: ${settingsResult.reason}`); process.exit(1); }
+// The new event store: a new file in owner-only local state, never the old store file (held H-13).
+const eventStore = openEventStore(process.env.OBS_EVENT_STORE ?? settingValue<string>(settingsResult.settings, "store_path"));
+
+// The watchdog runs inside this process; it adds no process of its own.
+new WatchdogRunner(eventStore, allRules).start();
 
 const db: Database = createDb(DB_PATH);
 const q = prepare(db);
@@ -296,6 +310,14 @@ async function handle(req: Request): Promise<Response> {
       return jsonResponse({ error: "invalid JSON" }, 400);
     }
 
+    // Events in the versioned envelope go to the new intake and its store (contracts/event-envelope.md).
+    // The answer to a batch of such events is the intake answer; a batch is all one form or all the other.
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    if (list.some((e: any) => e && typeof e === "object" && "envelope_version" in e)) {
+      if (list.length > MAX_BATCH) return jsonResponse({ error: "batch too large" }, 413);
+      return jsonResponse(ingestBatch(eventStore, list));
+    }
+
     // Durable-agent-core envelopes arrive in their own shape; map them onto ObsEvents first.
     const events: ObsEvent[] = (Array.isArray(parsed) ? parsed : [parsed]).map((e: any) =>
       isDurableEnvelope(e) ? fromDurableEnvelope(e) : e,
@@ -311,7 +333,8 @@ async function handle(req: Request): Promise<Response> {
       // Normalize defaults
       evt.pool = evt.pool ?? "default";
       evt.tags = evt.tags ?? [];
-      evt.seq = typeof evt.seq === "number" ? evt.seq : 0;
+      // A missing sequence is not 0 (stack constitution IV): the event is refused.
+      if (!Number.isSafeInteger(evt.seq)) { rejected.push(evt.event_id); continue; }
       evt.cwd = evt.cwd ?? "";
 
       const ingestedId = ingestEvent(evt as ObsEvent);

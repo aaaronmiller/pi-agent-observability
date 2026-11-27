@@ -1,0 +1,1 @@
+{ "alert_time": 90, "retention": 30, "source_list": [{ "source": "harness-a", "type": "harness", "interval_seconds": 60 }] }

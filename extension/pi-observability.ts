@@ -2,6 +2,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { SeqSource } from "../adapters/shared/producer-state.ts";
+import { machineIdOrUnavailable } from "../adapters/shared/machine-id.ts";
 import {
   truncateToBytes,
   MAX_TEXT_FIELD,
@@ -30,7 +32,8 @@ import {
 } from "../shared/types.ts";
 
 // ━━ Module-scope state ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-let seqCounter = 0;
+let seqSource: SeqSource | null = null;
+const nextSeq = (): number => (seqSource ??= new SeqSource("pi-extension")).next();
 
 // ━━ Helper functions ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -235,7 +238,7 @@ function createEventEnvelope<T>(
     model?: string;
   }
 ): ObsEventEnvelope<T> {
-  const seq = seqCounter++;
+  const seq = nextSeq();
   return {
     event_id: crypto.randomUUID(),
     ts: new Date().toISOString(),
@@ -250,7 +253,10 @@ function createEventEnvelope<T>(
     model: sessionInfo.model,
     payload,
     seq,
-  };
+    producer_id: "pi-extension",
+    producer_epoch: seqSource?.epoch,
+    machine_id: machineIdOrUnavailable(),
+  } as ObsEventEnvelope<T>;
 }
 
 // ━━ Event Queue Manager ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -469,7 +475,7 @@ export default function (pi: ExtensionAPI) {
     }
 
     // 3. Reset seq counter + boot-snapshot gate
-    seqCounter = 0;
+    seqSource = new SeqSource("pi-extension"); // a new start: the epoch rises, the sequence continues
     bootSnapshotEmitted = false;
 
     // 4. Initialize Queue Manager
@@ -480,7 +486,7 @@ export default function (pi: ExtensionAPI) {
       (err) => {
         logObs("post_failed", { error: err?.message || String(err) });
       },
-      () => seqCounter++
+      () => nextSeq()
     );
 
     if (!token) {

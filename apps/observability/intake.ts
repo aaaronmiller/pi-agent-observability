@@ -1,0 +1,71 @@
+/**
+ * The intake answer and its refusals (contracts/event-envelope.md, Intake answer).
+ * Every field is hostile until validated. A repeat is ignored, never refused; a malformed or
+ * unknown-version event is refused with its source named, and the refusal is itself stored as a
+ * `risk` event so the store stays the one record.
+ */
+import type { EventStore } from "./db.js";
+import { ENVELOPE_VERSION, MAX_BATCH, validateEvent, type EnvelopeEvent, type RefusalReason } from "../../shared/envelope.js";
+import { machineIdOrUnavailable } from "../../adapters/shared/machine-id.js";
+
+export type IntakeAnswer = {
+  accepted: number;
+  ignored: number;
+  refused: { index: number; source: string; refusal_reason: RefusalReason }[];
+};
+
+export type IntakeOptions = {
+  now?: () => string;
+  /** Applied to every payload before it is stored (research R-06). */
+  redact?: (payload: Record<string, unknown>) => Record<string, unknown>;
+  /** Called after each stored event, for the live stream. */
+  onStored?: (e: EnvelopeEvent & { received_at: string }) => void;
+};
+
+const INTAKE_PRODUCER = "events-intake";
+const producers = new WeakMap<EventStore, { epoch: number; seq: number }>();
+
+function intakeProducer(store: EventStore): { epoch: number; seq: number } {
+  let p = producers.get(store);
+  if (!p) {
+    const row = store.db.query("SELECT MAX(producer_epoch) AS e FROM events WHERE producer_id = $p").get({ $p: INTAKE_PRODUCER } as any) as any;
+    p = { epoch: (row?.e ?? 0) + 1, seq: 0 };
+    producers.set(store, p);
+  }
+  return p;
+}
+
+/** The component's own risk or recovery event, stored with the intake as producer. */
+export function recordOwnEvent(
+  store: EventStore, name: string, kind: "risk" | "recovery" | "discovery", payload: Record<string, unknown>, at: string,
+): void {
+  const p = intakeProducer(store);
+  store.insert({
+    envelope_version: ENVELOPE_VERSION, producer_id: INTAKE_PRODUCER, producer_epoch: p.epoch, seq: p.seq++,
+    source: INTAKE_PRODUCER, machine_id: machineIdOrUnavailable(), occurred_at: at, kind, name, payload, rebuilt: false,
+  }, at);
+}
+
+export function ingestBatch(store: EventStore, body: unknown, opts: IntakeOptions = {}): IntakeAnswer {
+  if (!Array.isArray(body)) throw new Error("the body must be a list of events");
+  if (body.length > MAX_BATCH) throw new Error(`a batch holds at most ${MAX_BATCH} events`);
+  const now = opts.now ?? (() => new Date().toISOString());
+  const answer: IntakeAnswer = { accepted: 0, ignored: 0, refused: [] };
+  body.forEach((raw, index) => {
+    const at = now();
+    const v = validateEvent(raw);
+    if (!v.ok) {
+      answer.refused.push({ index, source: v.source, refusal_reason: v.refusal_reason });
+      store.recordRefusal({ source: v.source, refusal_reason: v.refusal_reason, envelope_version: v.envelope_version, received_at: at });
+      recordOwnEvent(store, "event.refused", "risk", { source: v.source, refusal_reason: v.refusal_reason, envelope_version: v.envelope_version, detail: v.detail }, at);
+      return;
+    }
+    const event = opts.redact ? { ...v.event, payload: opts.redact(v.event.payload) } : v.event;
+    const r = store.insert(event, at);
+    if (r === "ignored") { answer.ignored++; return; }
+    answer.accepted++;
+    if (v.unknownKind) store.countUnknownKind(event.source, event.kind, at);
+    opts.onStored?.({ ...event, received_at: at });
+  });
+  return answer;
+}
