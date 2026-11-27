@@ -1,0 +1,7 @@
+{"type":"session","id":"sess-bf","timestamp":"2026-11-27T09:00:00.000Z","cwd":"/work/fixture-folder-a"}
+{"type":"model_change","timestamp":"2026-11-27T09:00:01.000Z","provider":"provider-a","modelId":"model-a"}
+{"type":"message","timestamp":"2026-11-27T09:00:02.000Z","message":{"role":"user","content":"fixture backfill prompt text"}}
+{"type":"message","timestamp":"2026-11-27T09:00:03.000Z","message":{"role":"assistant","content":[{"type":"text","text":"fixture backfill reply text"},{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"fixture backfill command"}}],"usage":{"input":10,"output":20,"totalTokens":30},"stopReason":"toolUse"}}
+{"type":"message","timestamp":"2026-11-27T09:00:04.000Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"bash","isError":false,"content":"fixture backfill result text"}}
+this line is not json
+{"type":"message","timestamp":"2026-11-27T09:00:06.000Z","message":{"role":"assistant","content":[{"type":"text","text":"second reply"}],"usage":{"input":1,"output":2,"totalTokens":3}}}

@@ -13,23 +13,25 @@
  *   bun run adapters/import-pi-sessions.ts --dry-run   # Preview only
  *   bun run adapters/import-pi-sessions.ts --since 7   # Last 7 days only
  *
+ * Rebuilt events point at their log position and hold no message text (REQ-007).
+ *
  * Environment:
  *   OBS_SERVER_URL   (default: http://127.0.0.1:43190)
  *   OBS_AUTH_TOKEN   (required; no default)
  *   PI_SESSION_DIR   (default: <home>/.pi/agent/sessions)
  *
  * Design:
- *   - Each Pi JSONL session file becomes one session in the obs DB
- *   - Session ID is derived from Pi's session UUID (stable across imports)
- *   - Message entries become user_message / assistant_message / tool_call / tool_result events
- *   - Deterministic event_id = sha256(session_file + ":" + line_index) so re-running
- *     is idempotent (server uses INSERT OR IGNORE)
+ *   - Each Pi JSONL session file becomes one rebuilt session in the store
+ *   - Producer, epoch and sequence come from the log, so re-running adds zero events
+ *   - No message text, tool argument or result is copied; each event carries a locator to its log position
  *   - Processes sessions oldest-first so the timeline is coherent
  */
 
 import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";
 import { join, basename } from "node:path";
-import * as crypto from "node:crypto";
+import { parseLog, rebuildEvents } from "../apps/observability/readers/backfill.ts";
+import { defaultProjectIdentity } from "./shared/project-identity.ts";
+import { machineIdOrUnavailable } from "./shared/machine-id.ts";
 
 const SERVER = process.env.OBS_SERVER_URL ?? "http://127.0.0.1:43190";
 const TOKEN = process.env.OBS_AUTH_TOKEN ?? "";
@@ -40,17 +42,6 @@ const SINCE_DAYS = (() => {
   if (idx >= 0 && idx + 1 < process.argv.length) return parseInt(process.argv[idx + 1], 10);
   return 0;
 })();
-
-// ─── Helpers ────────────────────────────────────────────────────────────────
-
-function sha256(s: string): string {
-  return crypto.createHash("sha256").update(s, "utf8").digest("hex");
-}
-
-function trunc(s: string, max: number): string {
-  if (!s || s.length <= max) return s ?? "";
-  return s.slice(0, max) + `…[+${s.length - max}]`;
-}
 
 // ─── Session file discovery ─────────────────────────────────────────────────
 
@@ -116,223 +107,16 @@ function discoverSessions(): SessionFile[] {
   return results;
 }
 
-// ─── Event conversion ───────────────────────────────────────────────────────
+// ─── Event rebuild ──────────────────────────────────────────────────────────
+// Sessions are rebuilt by apps/observability/readers/backfill.ts: pointers, not copies. Events are marked
+// rebuilt, point at their log position, hold no message text, and take their identity from the log, so a
+// second run adds nothing. The folder becomes a placeholder project identity kept in local state.
 
-const API_PREFIX = "pi-openai-compat";
-let seqCounter = 0;
-
-function convertSessionToEvents(sf: SessionFile): any[] {
-  const events: any[] = [];
-  seqCounter = 0;
-  const sid = sf.sessionId || sha256(sf.path);
-
-  // Derive agent name from the session's cwd (e.g. /home/user/code/my-project → my-project)
-  const cwdParts = sf.cwd.split("/").filter(Boolean);
-  const projectName = cwdParts.length > 0 ? cwdParts[cwdParts.length - 1] : "pi";
-  const agentName = projectName || "pi";
-  const pool = "pi-imported";
-
-  // --- session_start ---
-  events.push(makeEvent(sid, sf.cwd, agentName, pool, "session_start", {
-    reason: "startup",
-    agent_version: "imported",
-  }, sf.timestamp));
-
-  // --- Walk entries ---
-  let turnIndex = 0;
-  let currentProvider = "";
-  let currentModel = "";
-  let lastAssistantTimestamp = "";
-
-  for (let i = 0; i < sf.entries.length; i++) {
-    const entry = sf.entries[i];
-
-    if (entry.type === "model_change") {
-      currentProvider = entry.provider || currentProvider;
-      currentModel = entry.modelId || currentModel;
-      events.push(makeEvent(sid, sf.cwd, agentName, pool, "model_change", {
-        provider: currentProvider,
-        model: currentModel,
-        previous_provider: "",
-        previous_model: "",
-        source: "set",
-      }, entry.timestamp, currentProvider, currentModel));
-      continue;
-    }
-
-    if (entry.type !== "message") continue;
-    const msg = entry.message || {};
-    const role = msg.role || "";
-    const ts = msg.timestamp ? new Date(msg.timestamp).toISOString() : entry.timestamp;
-
-    if (role === "user") {
-      turnIndex++;
-      const text = extractText(msg.content);
-      const imgCount = countImages(msg.content);
-
-      events.push(makeEvent(sid, sf.cwd, agentName, pool, "turn_start", {
-        turn_index: turnIndex,
-      }, ts, currentProvider, currentModel));
-
-      events.push(makeEvent(sid, sf.cwd, agentName, pool, "user_message", {
-        text: trunc(text, 32000),
-        images_count: imgCount,
-      }, ts, currentProvider, currentModel));
-
-      events.push(makeEvent(sid, sf.cwd, agentName, pool, "agent_start", {
-        prompt: trunc(text, 32000),
-        images_count: imgCount,
-      }, ts, currentProvider, currentModel));
-
-    } else if (role === "assistant") {
-      const text = extractText(msg.content);
-      const thinking = extractThinking(msg.content);
-      const toolCalls = msg.tool_calls || extractToolCalls(msg.content);
-      const toolCallIds: string[] = [];
-      const usage = msg.usage || {};
-
-      // Emit tool_call events for each tool call
-      if (Array.isArray(toolCalls)) {
-        for (const tc of toolCalls) {
-          const tcId = tc.id || `tc-${i}-${Date.now()}`;
-          toolCallIds.push(tcId);
-
-          events.push(makeEvent(sid, sf.cwd, agentName, pool, "tool_call", {
-            tool_call_id: tcId,
-            tool_name: tc.function?.name || tc.name || "unknown",
-            args: parseArgs(tc.function?.arguments || tc.args || {}),
-            args_truncated: false,
-          }, ts, currentProvider, currentModel));
-        }
-      }
-
-      // Emit thinking block
-      if (thinking) {
-        events.push(makeEvent(sid, sf.cwd, agentName, pool, "thinking", {
-          text: trunc(thinking, 32000),
-        }, ts, currentProvider, currentModel));
-      }
-
-      // Emit assistant_message
-      events.push(makeEvent(sid, sf.cwd, agentName, pool, "assistant_message", {
-        text: trunc(text, 32000),
-        thinking: trunc(thinking, 32000),
-        tool_call_ids: toolCallIds,
-        stop_reason: msg.stopReason || msg.stop_reason || "stop",
-        usage: {
-          input: usage.input ?? usage.input_tokens ?? 0,
-          output: usage.output ?? usage.output_tokens ?? 0,
-          cache_read: usage.cacheRead ?? usage.cache_read ?? 0,
-          cache_write: usage.cacheWrite ?? usage.cache_write ?? 0,
-          total_tokens: usage.totalTokens ?? usage.total_tokens ?? 0,
-          cost_total: usage.cost?.total ?? usage.cost_total ?? 0,
-        },
-        turn_index: turnIndex,
-      }, ts, currentProvider, currentModel));
-
-      // Emit turn_end
-      events.push(makeEvent(sid, sf.cwd, agentName, pool, "turn_end", {
-        turn_index: turnIndex,
-        usage: {
-          input: usage.input ?? usage.input_tokens ?? 0,
-          output: usage.output ?? usage.output_tokens ?? 0,
-          cache_read: usage.cacheRead ?? usage.cache_read ?? 0,
-          cache_write: usage.cacheWrite ?? usage.cache_write ?? 0,
-          total_tokens: usage.totalTokens ?? usage.total_tokens ?? 0,
-          cost_total: usage.cost?.total ?? usage.cost_total ?? 0,
-        },
-      }, ts, currentProvider, currentModel));
-
-      lastAssistantTimestamp = ts;
-
-    } else if (role === "toolResult") {
-      const contentText = extractText(msg.content);
-      const isErr = msg.isError === true;
-
-      events.push(makeEvent(sid, sf.cwd, agentName, pool, "tool_result", {
-        tool_call_id: msg.toolCallId || msg.tool_call_id || `tc-${i}`,
-        tool_name: msg.toolName || msg.tool_name || "unknown",
-        content_text: trunc(contentText, 32000),
-        content_truncated: contentText.length > 32000,
-        is_error: isErr,
-        details_summary: msg.isError !== undefined ? { exit_code: isErr ? 1 : 0 } : undefined,
-      }, ts, currentProvider, currentModel));
-    }
-  }
-
-  // --- session_shutdown ---
-  events.push(makeEvent(sid, sf.cwd, agentName, pool, "session_shutdown", {
-    reason: "quit",
-  }, lastAssistantTimestamp || sf.timestamp));
-
+function rebuildFor(sf: SessionFile): any[] {
+  const project_id = sf.cwd ? defaultProjectIdentity().identify(sf.sessionId, sf.cwd) : undefined;
+  const { events, gaps } = rebuildEvents(parseLog(readFileSync(sf.path, "utf-8")), { session_id: sf.sessionId, machine_id: machineIdOrUnavailable(), harness: "pi", project_id });
+  if (gaps.length > 0) console.log(`   ${gaps.length} log line(s) could not be rebuilt and stay gaps`);
   return events;
-}
-
-function makeEvent(sid: string, cwd: string, agentName: string, pool: string, type: string, payload: any, timestamp: string, provider?: string, model?: string): any {
-  const eventId = sha256(`${sid}:${type}:${seqCounter}:${timestamp}`);
-
-  return {
-    event_id: eventId,
-    ts: timestamp || new Date().toISOString(),
-    type,
-    session_id: sid,
-    cwd,
-    agent_name: agentName,
-    pool,
-    tags: ["imported"],
-    provider: provider || "",
-    model: model || "",
-    payload,
-    seq: seqCounter++,
-  };
-}
-
-// ─── Content extraction ─────────────────────────────────────────────────────
-
-function extractText(content: any): string {
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content
-      .filter((b: any) => b.type === "text")
-      .map((b: any) => b.text || "")
-      .join("\n");
-  }
-  return "";
-}
-
-function extractThinking(content: any): string {
-  if (Array.isArray(content)) {
-    return content
-      .filter((b: any) => b.type === "thinking")
-      .map((b: any) => b.thinking || b.text || "")
-      .join("\n");
-  }
-  return "";
-}
-
-function countImages(content: any): number {
-  if (Array.isArray(content)) {
-    return content.filter((b: any) => b.type === "image").length;
-  }
-  return 0;
-}
-
-function extractToolCalls(content: any): any[] {
-  if (Array.isArray(content)) {
-    return content.filter((b: any) => b.type === "toolCall").map((b: any) => ({
-      id: b.id,
-      function: { name: b.name, arguments: b.arguments },
-    }));
-  }
-  return [];
-}
-
-function parseArgs(args: any): Record<string, unknown> {
-  if (typeof args === "string") {
-    try { return JSON.parse(args); } catch { return { raw: args }; }
-  }
-  if (args && typeof args === "object") return args;
-  return {};
 }
 
 // ─── POST to server ─────────────────────────────────────────────────────────
@@ -361,7 +145,7 @@ async function postEvents(events: any[], sessionLabel: string): Promise<void> {
         return;
       }
       const result = await res.json();
-      console.log(`  ✓ ${result.ingested}/${batch.length} ingested (${result.rejected?.length || 0} rejected)`);
+      console.log(`  ✓ ${result.accepted}/${batch.length} accepted (${result.ignored} repeats, ${result.refused?.length || 0} refused)`);
     } catch (err: any) {
       console.error(`  ✗ Network error: ${err.message}`);
       return;
@@ -387,13 +171,13 @@ async function main() {
     const label = `${sf.sessionId.slice(0, 12)}… (${basename(sf.path)})`;
     console.log(`📄 ${label}`);
 
-    const events = convertSessionToEvents(sf);
+    const events = rebuildFor(sf);
     totalEvents += events.length;
 
     if (DRY_RUN) {
       console.log(`   → ${events.length} events would be generated`);
       // Show first few event types
-      const types = events.map((e: any) => e.type);
+      const types = events.map((e: any) => e.name);
       const counts: Record<string, number> = {};
       for (const t of types) counts[t] = (counts[t] || 0) + 1;
       console.log(`   Event types: ${JSON.stringify(counts)}`);
