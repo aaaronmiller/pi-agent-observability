@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeFolder, openMasterTasks, parseStatus, scan } from "./projects-scan";
+import { testEnv, freePort } from "../tests/harness";
 
 function sh(cwd: string, ...cmd: string[]) {
   const r = Bun.spawnSync(cmd, { cwd, env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
@@ -76,8 +77,8 @@ test("scan joins portfolio, git, tasks, sessions and catalog", async () => {
 
 test("the console server stores a posted snapshot and serves it", async () => {
   const t = mkdtempSync(join(tmpdir(), "pscan-srv-"));
-  const port = 43000 + Math.floor(Math.random() * 900);
-  const env = { ...process.env, OBS_PORT: String(port), OBS_AUTH_TOKEN: "tok", OBS_DB_PATH: join(t, "obs.db") };
+  const port = freePort();
+  const env = testEnv(t, { OBS_PORT: String(port), OBS_AUTH_TOKEN: "tok" });
   const srv = Bun.spawn(["bun", join(import.meta.dir, "../apps/observability/server.ts")], { env, stdout: "ignore", stderr: "ignore" });
   try {
     const base = `http://127.0.0.1:${port}`;

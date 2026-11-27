@@ -5,6 +5,7 @@
  * constraint required by the wire contract.
  */
 
+import { assertInsideGuard } from "./test-guard.js";
 import { Database } from "bun:sqlite";
 import { chmodSync, lstatSync } from "node:fs";
 import { dirname } from "node:path";
@@ -69,6 +70,7 @@ export interface PreparedQueries {
 // ─── Init ───────────────────────────────────────────────────────────────────
 
 export function createDb(path: string): Database {
+  assertInsideGuard(path);
   const db = new Database(path);
   db.run("PRAGMA journal_mode = WAL");
   db.run("PRAGMA busy_timeout = 5000");
@@ -473,6 +475,7 @@ function toStored(r: any): StoredEvent {
 }
 
 export function openEventStore(path: string): EventStore {
+  assertInsideGuard(path);
   ensureOwnerDir(dirname(path));
   try { if (lstatSync(path).isSymbolicLink()) throw new Error("store file is a link"); } catch (e) {
     if ((e as Error).message.includes("link")) throw e;
