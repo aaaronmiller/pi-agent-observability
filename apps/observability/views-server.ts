@@ -1,0 +1,59 @@
+/**
+ * The views part as its own process (REQ-022, research R-01). It serves the screen from public/ and passes every
+ * other request through to the events part, which keeps all access checks: this process holds no token, stores no
+ * event and adds no access of its own. With the events part stopped, a request answers 503 unavailable, never an empty list.
+ *
+ * Run: OBS_EVENTS_URL=http://127.0.0.1:43190 OBS_VIEWS_PORT=43191 bun run apps/observability/views-server.ts
+ */
+import { join, resolve, sep } from "node:path";
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon",
+};
+const PUBLIC = resolve(import.meta.dir, "public");
+const PASS_HEADERS = ["authorization", "cookie", "content-type", "accept", "last-event-id"];
+
+function staticFile(pathname: string): Response {
+  let rel: string;
+  try { rel = decodeURIComponent(pathname).replace(/^\/+/, "") || "index.html"; } catch { return new Response("not found", { status: 404 }); }
+  if (rel === "index.html" || /\.(js|css|svg|png|ico|json)$/.test(rel)) {
+    const full = resolve(PUBLIC, rel);
+    if (full !== PUBLIC && !full.startsWith(PUBLIC + sep)) return new Response("not found", { status: 404 });
+    const ext = full.slice(full.lastIndexOf("."));
+    return new Response(Bun.file(full), { headers: { "content-type": MIME[ext] ?? "application/octet-stream" } });
+  }
+  return new Response("not found", { status: 404 });
+}
+
+export function createViewsServer(o: { eventsUrl: string }) {
+  const events = o.eventsUrl.replace(/\/+$/, "");
+  return {
+    async fetch(req: Request): Promise<Response> {
+      const url = new URL(req.url);
+      if (req.method === "GET" && (url.pathname === "/" || /\.[a-z]+$/.test(url.pathname))) {
+        const f = staticFile(url.pathname);
+        if (f.status === 200 && !(await Bun.file(join(PUBLIC, url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname))).exists())) return new Response("not found", { status: 404 });
+        return f;
+      }
+      const headers = new Headers();
+      for (const h of PASS_HEADERS) { const v = req.headers.get(h); if (v) headers.set(h, v); }
+      try {
+        const up = await fetch(events + url.pathname + url.search, { method: req.method, headers, body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(), redirect: "manual" });
+        const out = new Headers(up.headers);
+        out.delete("content-encoding"); out.delete("content-length");
+        return new Response(up.body, { status: up.status, headers: out });
+      } catch {
+        return new Response(JSON.stringify({ state: "unavailable", reason: "the events part cannot be reached" }), { status: 503, headers: { "content-type": "application/json" } });
+      }
+    },
+  };
+}
+
+if (import.meta.main) {
+  const port = parseInt(process.env.OBS_VIEWS_PORT ?? "43191", 10);
+  const host = process.env.OBS_VIEWS_HOST ?? "127.0.0.1";
+  const events = process.env.OBS_EVENTS_URL ?? "http://127.0.0.1:43190";
+  Bun.serve({ port, hostname: host, fetch: createViewsServer({ eventsUrl: events }).fetch, idleTimeout: 0 });
+  console.log(`  views part on http://${host}:${port}/  (events part at ${events})`);
+}

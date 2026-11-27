@@ -2,7 +2,7 @@
  * server.ts — Bun HTTP + SSE + SQLite observability server.
  *
  * Single-file server. Hand-rolled routing. Uses bun:sqlite via db.ts.
- * Serves static UI from apps/observability/public/.
+ * The screen is served by the views part (views-server.ts), a separate process that passes requests through to this one.
  */
 
 import { Database } from "bun:sqlite";
@@ -184,28 +184,6 @@ async function readBody(req: Request): Promise<string> {
   return text;
 }
 
-// ─── MIME types for static files ────────────────────────────────────────────
-
-const MIME: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "application/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".ico": "image/x-icon",
-};
-
-function serveStatic(pathname: string): Response | null {
-  // Remove leading slash and guard against path traversal
-  const safe = pathname.replace(/^\/+/, "").replace(/\.\./g, "");
-  const filePath = `${import.meta.dir}/public/${safe}`;
-  const file = Bun.file(filePath);
-  const mimeKey = safe.slice(safe.lastIndexOf(".")) || ".html";
-  return new Response(file, {
-    headers: { "content-type": MIME[mimeKey] ?? "application/octet-stream" },
-  });
-}
 
 // ─── Routing helpers ────────────────────────────────────────────────────────
 
@@ -271,14 +249,6 @@ async function handle(req: Request): Promise<Response> {
 
   if (pathname === "/favicon.ico") {
     return new Response(null, { status: 204 });
-  }
-
-  if (pathname === "/" || pathname === "/index.html") {
-    return serveStatic("index.html") ?? textResponse("not found", 404, "text/plain");
-  }
-
-  if (pathname.match(/\.(js|css|svg|png|ico)$/)) {
-    return serveStatic(pathname.replace(/^\//, "")) ?? textResponse("not found", 404, "text/plain");
   }
 
   // The read interface does its own access check: header only, loopback Host.
