@@ -5,7 +5,6 @@ import { tokensPerSecond } from "../adapters/shared/speed.ts";
 import * as path from "node:path";
 import { SeqSource } from "../adapters/shared/producer-state.ts";
 import { machineIdOrUnavailable } from "../adapters/shared/machine-id.ts";
-import { redactValue } from "../adapters/shared/redact.ts";
 import { toEnvelopeForm, sessionClassOf } from "../adapters/shared/envelope-form.ts";
 import { loopbackIntake } from "../adapters/shared/loopback.ts";
 import { redactValue, redactText } from "../adapters/shared/redact.ts";
