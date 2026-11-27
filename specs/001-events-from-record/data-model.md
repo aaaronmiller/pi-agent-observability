@@ -245,6 +245,7 @@ Defaults of this component:
 | `machine_id` | a placeholder identity generated once per machine and kept in `local_state_folder`; never the host name | `provisional` (this plan) | REQ-003 |
 | `source_list` | every source that has sent an event, typed session, harness, gateway or machine, with no stated reporting interval (so the stale age is 5 minutes) | `provisional` (this plan) | REQ-014, REQ-085, REQ-158 |
 | `expected_pairs` | every machine and harness pair that has sent an event | `provisional` (this plan) | REQ-021 |
+| `aggregate_freshness` | 300 seconds of silence after which a running session leaves the aggregate (H-35) | `provisional` | REQ-129 |
 | `living_documents_intake_address` | unset; with no address an alert moves to `not_delivered` with the reason that no address is set | `provisional` (this plan) | REQ-131 |
 | `gateway_record_location` | unset; with no location calls show harness-only and the reader records the reason | `provisional` (this plan) | REQ-004, REQ-005 |
 

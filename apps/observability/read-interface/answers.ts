@@ -13,6 +13,8 @@ export type Ctx = {
   retention?: { value: unknown; standing: string };
   /** The `expected_pairs` setting: null means every pair that has sent an event (provisional, H-20). */
   expectedPairs?: [string, string][] | null;
+  /** Seconds of silence after which a running session is left out of the aggregate. */
+  aggregateFreshSeconds?: number;
 };
 
 /** A value a producer reported as a Reading of its own ({ value, state, observed_at, reason? }) keeps that state. */
@@ -225,34 +227,70 @@ export function skillEventsAnswer(store: EventStore, skill?: string) {
 
 export const AGGREGATE_MEASURES = ["agent_count", "work_completed", "tokens_per_second"] as const;
 
-/** The three figures other projects ask for (REQ-129): agents running, runs that succeeded, and the latest tokens per second of each running agent added together. */
+/** Seconds of silence after which a running session no longer counts as running (the `aggregate_freshness` setting; provisional, H-35). */
+export const DEFAULT_AGGREGATE_FRESH_SECONDS = 300;
+
+/**
+ * The three figures other projects ask for (REQ-129). Definitions (contracts/read-interface.md, Aggregate):
+ * - agent_count: sessions that started, have not ended, and sent an event within the freshness window. Sessions silent
+ *   for longer are not counted; how many were left out is `excluded_stale`.
+ * - work_completed: run outcomes that succeeded. Unavailable only when the store holds no events at all.
+ * - tokens_per_second: the latest rate of each counted session, added, where that rate is itself inside the window.
+ *   A rate given as a Reading uses its value when its state is observed or estimated. A rate that is not a usable number
+ *   is left out and counted in `excluded_unusable`; it never nulls the sum. With no usable rate the answer is unavailable.
+ * Empty or unusable data is `unavailable` with a reason, never an observed zero.
+ */
 export function aggregateAnswer(store: EventStore, ctx: Ctx) {
+  const fresh = (ctx.aggregateFreshSeconds ?? DEFAULT_AGGREGATE_FRESH_SECONDS) * 1000;
   const events = byTime(store.allEvents());
+  const at = new Date(ctx.nowMs).toISOString();
   const started = new Set<string>(), ended = new Set<string>();
-  const lastAt = new Map<string, string>();
+  const lastAt = new Map<string, number>();
   for (const e of events) {
     if (!e.session_id) continue;
     if (e.name === "session.start") started.add(e.session_id);
     if (e.name === "session.end") ended.add(e.session_id);
-    lastAt.set(e.session_id, e.occurred_at);
+    const t = Date.parse(e.occurred_at);
+    if (!Number.isNaN(t) && t > (lastAt.get(e.session_id) ?? -Infinity)) lastAt.set(e.session_id, t);
   }
-  const running = [...started].filter((x) => !ended.has(x));
+  const open = [...started].filter((x) => !ended.has(x));
+  const live = open.filter((x) => ctx.nowMs - (lastAt.get(x) ?? -Infinity) <= fresh);
+  const excluded_stale = open.length - live.length;
   const latestOf = (evs: StoredEvent[]) => evs.reduce<string>((m, e) => (e.occurred_at > m ? e.occurred_at : m), "");
+  const out = (measure: string, value: number, evs: StoredEvent[], extra: Record<string, number>): Reading & { age_seconds: number } => {
+    const observed_at = latestOf(evs) || at;
+    const r = applyStaleness(makeReading({ subject: "fleet", measure, value, state: "observed", source: "events", observed_at }), ctx.nowMs, Math.max(ctx.staleSeconds("events"), fresh / 1000));
+    return { ...r, ...extra, age_seconds: Math.max(0, Math.round((ctx.nowMs - Date.parse(observed_at)) / 1000)) } as any;
+  };
+  const none = (measure: string, reason: string, extra: Record<string, number> = {}) =>
+    ({ ...makeReading({ subject: "fleet", measure, value: null, state: "unavailable", source: "events", observed_at: at, reason }), ...extra, age_seconds: 0 }) as Reading & { age_seconds: number };
+
+  // the figure was observed when its freshest session was last heard from
+  const startEvents = events.filter((e) => live.includes(e.session_id ?? "") && Date.parse(e.occurred_at) === lastAt.get(e.session_id ?? ""));
+  const agent_count = events.length === 0 ? none("agent_count", "no events have been received")
+    : live.length === 0 ? none("agent_count", started.size === 0 ? "no session has started" : "every running session is silent past the freshness window", { excluded_stale })
+    : out("agent_count", live.length, startEvents, { excluded_stale });
+
   const done = events.filter((e) => e.name === "run.outcome" && (e.payload as any).outcome === "succeeded");
-  const tps = running.map((sid) => latestWith(events.filter((e) => e.session_id === sid), "tokens_per_second")).filter((e): e is StoredEvent => !!e);
-  const mk = (measure: string, value: number, evs: StoredEvent[], source: string): Reading & { age_seconds: number } => {
-    const observed_at = latestOf(evs) || new Date(ctx.nowMs).toISOString();
-    const r = applyStaleness(makeReading({ subject: "fleet", measure, value, state: "observed", source, observed_at }), ctx.nowMs, ctx.staleSeconds(source));
-    return { ...r, age_seconds: Math.max(0, Math.round((ctx.nowMs - Date.parse(observed_at)) / 1000)) };
-  };
-  const startEvents = events.filter((e) => e.name === "session.start" && running.includes(e.session_id ?? ""));
-  return {
-    readings: [
-      mk("agent_count", running.length, startEvents, "events"),
-      mk("work_completed", done.length, done, "events"),
-      mk("tokens_per_second", tps.reduce((t, e) => t + Number((e.payload as any).tokens_per_second), 0), tps, "events"),
-    ],
-  };
+  const work_completed = events.length === 0 ? none("work_completed", "no events have been received") : out("work_completed", done.length, done, {});
+
+  let excluded_unusable = 0, rate_stale = 0;
+  const used: StoredEvent[] = [];
+  let total = 0;
+  for (const sid of live) {
+    const e = latestWith(events.filter((x) => x.session_id === sid), "tokens_per_second");
+    if (!e) continue;
+    if (ctx.nowMs - Date.parse(e.occurred_at) > fresh) { rate_stale++; continue; }
+    const raw = (e.payload as any).tokens_per_second;
+    const own = ownReading(raw);
+    const v = own ? (own.state === "observed" || own.state === "estimated" ? own.value : null) : raw;
+    if (typeof v === "number" && Number.isFinite(v) && v >= 0) { total += v; used.push(e); } else excluded_unusable++;
+  }
+  const extra = { excluded_stale: excluded_stale + rate_stale, excluded_unusable };
+  const tokens_per_second = used.length === 0
+    ? none("tokens_per_second", live.length === 0 ? "no running agent" : "no running agent has a usable, fresh rate", extra)
+    : out("tokens_per_second", total, used, extra);
+  return { readings: [agent_count, work_completed, tokens_per_second] };
 }
 
 /** The same three, answered unavailable when the store cannot be read. */

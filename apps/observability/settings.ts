@@ -15,7 +15,7 @@ export const SETTING_NAMES = [
   "alert_time", "stale_age", "retention", "tool_failure_repeat", "provider_error_burst",
   "context_share_no_compaction", "capture_buffer_size", "short_generation_time",
   "access_token_variable", "listen_address", "local_state_folder", "store_path", "machine_id",
-  "source_list", "expected_pairs", "living_documents_intake_address", "gateway_record_location",
+  "source_list", "expected_pairs", "aggregate_freshness", "living_documents_intake_address", "gateway_record_location",
 ] as const;
 export type SettingName = (typeof SETTING_NAMES)[number];
 
@@ -42,6 +42,7 @@ export function defaultsFor(env: Env): Record<SettingName, { value: unknown; sta
     store_path: { value: join(folder, "events.sqlite"), standing: "provisional" },
     machine_id: { value: null, standing: "provisional" }, // null: generated once and kept in the local state folder
     source_list: { value: [], standing: "provisional" }, // empty: every source that has sent an event
+    aggregate_freshness: { value: 300, standing: "provisional" }, // seconds of silence after which a running session leaves the aggregate (H-35)
     expected_pairs: { value: null, standing: "provisional" }, // null: every pair that has sent an event
     living_documents_intake_address: { value: null, standing: "provisional" },
     gateway_record_location: { value: null, standing: "provisional" },
@@ -51,7 +52,7 @@ export function defaultsFor(env: Env): Record<SettingName, { value: unknown; sta
 function check(name: SettingName, v: unknown): string | null {
   const num = (x: unknown) => typeof x === "number" && Number.isFinite(x) && x >= 0;
   switch (name) {
-    case "alert_time": case "context_share_no_compaction": case "capture_buffer_size": case "short_generation_time":
+    case "alert_time": case "aggregate_freshness": case "context_share_no_compaction": case "capture_buffer_size": case "short_generation_time":
       return num(v) ? null : "must be a non-negative number";
     case "retention": return v === null || num(v) ? null : "must be null or a non-negative number";
     case "access_token_variable":

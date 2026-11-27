@@ -21,6 +21,8 @@ export type ReadServiceOptions = {
   staleSeconds?: (source: string) => number;
   retention?: Ctx["retention"];
   expectedPairs?: Ctx["expectedPairs"];
+  /** Seconds of silence after which a running session is left out of the aggregate (setting `aggregate_freshness`). */
+  aggregateFreshSeconds?: number;
   /** Folder holding one folder per part, each with a VERSION file; null until the parts share one repository (T138). */
   partsRoot?: string | null;
   eventsVersionFile?: string;
@@ -56,7 +58,7 @@ export function createReadService(o: ReadServiceOptions) {
         if (q === "aggregate") return json({ ...base, state: "unavailable", reason, ...aggregateUnavailable({ nowMs: now(), staleSeconds: () => 300 }, reason) });
         return json({ ...base, state: "unavailable", reason, readings: [] });
       }
-      const ctx: Ctx = { nowMs: now(), staleSeconds: o.staleSeconds ?? (() => 300), retention: o.retention, expectedPairs: o.expectedPairs };
+      const ctx: Ctx = { nowMs: now(), staleSeconds: o.staleSeconds ?? (() => 300), retention: o.retention, expectedPairs: o.expectedPairs, aggregateFreshSeconds: o.aggregateFreshSeconds };
       try {
         const s = url.searchParams.get("session") ?? "";
         switch (q) {

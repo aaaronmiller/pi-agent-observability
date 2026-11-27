@@ -29,3 +29,12 @@ The exact list of questions for each consumer is the consumer's to accept.
 3. When the store is unreachable the answer says `unavailable` and why; it never answers zero or empty in its place.
 4. Failures are also sent on an alert stream so the asker does not have to poll for them (REQ-084). Held: whether the orchestrator is told at all is tasks.md H-2; until it is ruled no stream is built, failures are answered on the interface within the alert time, and alerts reach the operator through Living Documents.
 5. A consumer needs none of this project's code to ask (REQ-124, REQ-129).
+
+## Aggregate question
+
+`/read/aggregate` answers three Readings: `agent_count`, `work_completed`, `tokens_per_second`.
+
+- `agent_count`: sessions that started, did not end, and sent an event within the freshness window (setting `aggregate_freshness`, default 300 seconds, held as H-35). Sessions silent for longer are left out and counted in `excluded_stale`.
+- `work_completed`: runs whose outcome is `succeeded`. Unavailable only when the store holds no events.
+- `tokens_per_second`: the latest rate of each counted session, added, where that rate is itself inside the window. A rate given as a Reading uses its value when its state is `observed` or `estimated`. A rate that is not a usable number is left out and counted in `excluded_unusable`; it never nulls the sum.
+- Empty or unusable data is `unavailable` with a `reason`, never an observed zero.

@@ -9,7 +9,7 @@ const env = { HOME: "/nonexistent-home" } as Record<string, string>;
 describe("settings", () => {
   test("every setting of the data model exists with default and standing", () => {
     const s = loadSettings({ env });
-    expect(SETTING_NAMES.length).toBe(17);
+    expect(SETTING_NAMES.length).toBe(18);
     for (const n of SETTING_NAMES) {
       expect(s.ok).toBe(true);
       if (!s.ok) return;
