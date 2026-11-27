@@ -4,7 +4,8 @@
  */
 export const REDACTED = "[redacted]";
 
-const KEY_NAMES = /(pass(word|wd)?|secret|token|api[_-]?key|auth(orization)?|credential|private[_-]?key|cookie)/i;
+// `token` only as a whole word at the end of a name: `total_tokens` is a count, not a credential.
+const KEY_NAMES = /(pass(word|wd)?|secret|(^|[_-])token$|api[_-]?key|auth(orization)?|credential|private[_-]?key|cookie)/i;
 
 const TEXT_PATTERNS: RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE\s+KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE\s+KEY-----|$)/g,
@@ -21,8 +22,11 @@ const TEXT_PATTERNS: RegExp[] = [
   /\b[A-Za-z]{2,12}key_[A-Za-z0-9_]{16,}/g, // made-up prefixed key strings in fixtures
 ];
 
+// A person's home folder is private: the user name in a path is removed.
+const HOME_PATHS = /(?:\/home|\/Users)\/[^\/\s"'\\]+|[A-Za-z]:\\Users\\[^\\\s"']+/g;
+
 export function redactText(s: string): string {
-  let out = s;
+  let out = s.replace(HOME_PATHS, "<home>");
   for (const p of TEXT_PATTERNS) out = out.replace(p, REDACTED);
   return out;
 }

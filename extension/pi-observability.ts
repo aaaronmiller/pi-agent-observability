@@ -6,6 +6,8 @@ import { SeqSource } from "../adapters/shared/producer-state.ts";
 import { machineIdOrUnavailable } from "../adapters/shared/machine-id.ts";
 import { redactValue } from "../adapters/shared/redact.ts";
 import { toEnvelopeForm, sessionClassOf } from "../adapters/shared/envelope-form.ts";
+import { loopbackIntake } from "../adapters/shared/loopback.ts";
+import { redactValue, redactText } from "../adapters/shared/redact.ts";
 import { CaptureBuffer } from "../adapters/shared/buffer.ts";
 import { defaultProducerState } from "../adapters/shared/producer-state.ts";
 import {
@@ -56,6 +58,7 @@ function loadEnv(cwd: string) {
           const eqIdx = trimmed.indexOf("=");
           if (eqIdx <= 0) continue;
           const key = trimmed.slice(0, eqIdx).trim();
+          if (!key.startsWith("OBS_")) continue; // a working-folder file may set this extension's own names only
           let val = trimmed.slice(eqIdx + 1).trim();
           if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
             val = val.slice(1, -1);
@@ -423,7 +426,7 @@ export default function (pi: ExtensionAPI) {
 
   function logObs(message: string, extra?: any) {
     try {
-      pi.appendEntry("obs-log", { message, timestamp: new Date().toISOString(), ...extra });
+      pi.appendEntry("obs-log", redactValue({ message, timestamp: new Date().toISOString(), ...extra }));
     } catch {
       // ignore
     }
@@ -435,7 +438,15 @@ export default function (pi: ExtensionAPI) {
     loadEnv(ctx.cwd);
 
     // 2. Resolve parameters
-    const serverUrl = (pi.getFlag("obs-server-url") as string) || process.env.OBS_SERVER_URL || "http://127.0.0.1:43190";
+    const wanted = (pi.getFlag("obs-server-url") as string) || process.env.OBS_SERVER_URL || "http://127.0.0.1:43190";
+    const target = loopbackIntake(wanted);
+    if (!target.ok) {
+      // Nothing is sent anywhere but this machine's own intake, and no address is echoed (it may hold a credential).
+      try { ctx.ui?.notify?.(`pi-observability: refusing the configured intake address (${target.reason}); nothing is sent.`, "warning"); } catch { /* no UI */ }
+      logObs("intake_refused", { reason: target.reason });
+      return;
+    }
+    const serverUrl = target.url;
     const token = (pi.getFlag("obs-token") as string) || process.env.OBS_AUTH_TOKEN || "";
     const pool = (pi.getFlag("o-pool") as string) || process.env.OBS_POOL || "default";
     const name = (pi.getFlag("o-name") as string) || process.env.OBS_NAME || undefined;
@@ -464,7 +475,7 @@ export default function (pi: ExtensionAPI) {
       token,
       pi,
       (err) => {
-        logObs("post_failed", { error: err?.message || String(err) });
+        logObs("post_failed", { error: redactText(err?.message || String(err)) });
       },
       () => nextSeq()
     );

@@ -42,12 +42,14 @@ describe("redaction", () => {
 
   test("an event sent by the shared client holds none of the shapes and keeps its other fields", async () => {
     let body = "";
+    const savedCapture = process.env.OBS_PAYLOAD_CAPTURE;
+    process.env.OBS_PAYLOAD_CAPTURE = "on"; // content is kept so the check can see that redaction, not dropping, removed the values
     const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) { body = await req.text(); return new Response("{}"); } });
     try {
       const c = new ObsClient({ session_id: "session-1", cwd: "/w", pool: "pool-a", tags: [] }, `http://127.0.0.1:${srv.port}`, "t");
       c.emit("custom", { custom_type: "x", data: { a: secrets.keys.prefixed_key, b: secrets.keys.bearer_header, c: secrets.keys.env_line, keep: "fine" } });
       await c.drain(2000);
-    } finally { srv.stop(true); }
+    } finally { srv.stop(true); if (savedCapture === undefined) delete process.env.OBS_PAYLOAD_CAPTURE; else process.env.OBS_PAYLOAD_CAPTURE = savedCapture; }
     expect(body.length).toBeGreaterThan(0);
     for (const v of secrets.secret_values) expect(body).not.toContain(v);
     expect(body).toContain("fine");

@@ -4,6 +4,8 @@
  * and the pi extension send one form (REQ-001, REQ-003).
  */
 import { ENVELOPE_VERSION } from "../../shared/envelope.ts";
+import { captureOn, stripContent } from "./payload-capture.ts";
+import { redactValue } from "./redact.ts";
 
 export type SessionClass = "headless" | "operator" | "unavailable";
 
@@ -51,6 +53,6 @@ export function toEnvelopeForm(e: LegacyEvent, harness: string): Record<string, 
     occurred_at: e.ts,
     kind: "discovery",
     name,
-    payload,
+    payload: redactValue(captureOn() ? payload : stripContent(payload)) as Record<string, unknown>,
   };
 }

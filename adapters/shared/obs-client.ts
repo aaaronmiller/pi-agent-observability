@@ -20,6 +20,7 @@ import { toEnvelopeForm, type SessionClass } from "./envelope-form.ts";
 import { CaptureBuffer, type CaptureLoss } from "./buffer.ts";
 import { defaultProducerState } from "./producer-state.ts";
 import { join } from "node:path";
+import { loopbackIntake } from "./loopback.ts";
 
 const OBS_SERVER = process.env.OBS_SERVER_URL ?? "http://127.0.0.1:43190";
 const OBS_TOKEN = process.env.OBS_AUTH_TOKEN ?? "";
@@ -244,10 +245,12 @@ export class ObsClient {
 
     const batch = this.buffer.peek(50);
     try {
+      const target = loopbackIntake(this.serverUrl);
+      if (!target.ok) throw new Error(`intake address refused: ${target.reason}`);
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (this.token) headers["Authorization"] = `Bearer ${this.token}`;
 
-      const res = await fetch(`${this.serverUrl}/events`, {
+      const res = await fetch(`${target.url}/events`, {
         method: "POST",
         headers,
         body: JSON.stringify(batch),
