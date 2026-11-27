@@ -17,7 +17,7 @@ describe("settings files", () => {
   test("no script, adapter or settings file sets a default token", () => {
     for (const f of [".env.sample", "justfile", "adapters/shared/obs-client.ts", "adapters/import-pi-sessions.ts", "adapters/install.sh", "scripts/spawn-fleet.sh", "scripts/validate-swimlane.ts", "deploy/link-remote-obs.sh", "deploy/pi-observability.service"]) {
       const t = readFileSync(join(root, f), "utf8");
-      expect(/OBS_AUTH_TOKEN[^\n]*(:-|\?\?|\|\|)\s*["'][^"'\s}]+["']/.test(t)).toBe(false);
+      expect(/OBS_AUTH_TOKEN[^\n]*(:-|\?\?|\|\|)\s*["']?[A-Za-z0-9][^"'\s}]*["']?/.test(t)).toBe(false);
     }
   });
 });
