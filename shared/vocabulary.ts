@@ -37,6 +37,17 @@ export const EVENT_NAMES: EventNameRow[] = [
   n("event.unknown_kind", "risk"),
   n("recovery.recovered", "recovery"),
   n("recovery.record", "recovery"),
+  n("agent.start", "discovery"),
+  n("agent.end", "discovery"),
+  n("turn.start", "discovery"),
+  n("turn.end", "discovery"),
+  n("message.user", "discovery"),
+  n("model.change", "discovery"),
+  n("model.thinking", "discovery"),
+  n("context.compaction", "discovery"),
+  n("branch.navigate", "discovery"),
+  n("error.raised", "risk"),
+  n("custom.event", "discovery"),
   n("recovery.restart", "recovery"),
 ];
 
@@ -58,4 +69,16 @@ export const SEMCONV_VERSION = "1.28.0";
 export const STANDARD_MEASUREMENTS: Record<string, string> = {
   input_tokens: "gen_ai.usage.input_tokens",
   output_tokens: "gen_ai.usage.output_tokens",
+};
+
+/** The sixteen event types the harnesses emit today, each mapped to one kind and one name (research R-10, REQ-187). */
+export const LEGACY_TYPES: Record<string, { kind: Kind; name: string }> = {
+  session_start: { kind: "discovery", name: "session.start" }, session_shutdown: { kind: "discovery", name: "session.end" },
+  agent_start: { kind: "discovery", name: "agent.start" }, agent_end: { kind: "discovery", name: "agent.end" },
+  turn_start: { kind: "discovery", name: "turn.start" }, turn_end: { kind: "discovery", name: "turn.end" },
+  user_message: { kind: "discovery", name: "message.user" }, assistant_message: { kind: "discovery", name: "model.call" },
+  tool_call: { kind: "discovery", name: "tool.start" }, tool_result: { kind: "discovery", name: "tool.end" },
+  model_change: { kind: "discovery", name: "model.change" }, thinking: { kind: "discovery", name: "model.thinking" },
+  error: { kind: "risk", name: "error.raised" }, custom: { kind: "discovery", name: "custom.event" },
+  compaction: { kind: "discovery", name: "context.compaction" }, branch_nav: { kind: "discovery", name: "branch.navigate" },
 };
