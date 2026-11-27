@@ -478,7 +478,7 @@ export function openEventStore(path: string): EventStore {
   assertInsideGuard(path);
   ensureOwnerDir(dirname(path));
   try { if (lstatSync(path).isSymbolicLink()) throw new Error("store file is a link"); } catch (e) {
-    if ((e as Error).message.includes("link")) throw e;
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
   }
   const db = new Database(path);
   try { chmodSync(path, 0o600); } catch { /* the folder is owner-only already */ }

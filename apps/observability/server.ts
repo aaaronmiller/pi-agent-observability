@@ -7,7 +7,7 @@
 
 import { Database } from "bun:sqlite";
 import * as path from "node:path";
-import * as fs from "node:fs";
+import { atomicWriteOwnerOnly, readFileNoFollow, tightenOwnerDir } from "../../adapters/shared/safe-fs.js";
 import { createDb, prepare, toRow, toSessionRow, rowToSession, rowToEvent } from "./db.js";
 import { MAX_REQUEST_BYTES } from "../../shared/types.js";
 import type { ObsEvent } from "../../shared/types.js";
@@ -42,7 +42,7 @@ const DB_PATH = process.env.OBS_DB_PATH ?? DEFAULT_DB_PATH;
 const PROJECTS_PATH = process.env.OBS_PROJECTS_PATH ?? path.join(path.dirname(DB_PATH), "projects.json");
 
 // Ensure parent folder exists (e.g. "db/" directory) before initializing SQLite
-fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+tightenOwnerDir(path.dirname(DB_PATH)); // an owner-only folder, never a link
 // The token comes only from the variable the setting names; there is no generated or default token.
 const AUTH_TOKEN: string | null = process.env[settingValue<string>(settingsResult.settings, "access_token_variable")] || null;
 const bindCheck = checkBind(HOST, AUTH_TOKEN);
@@ -483,15 +483,15 @@ async function handle(req: Request): Promise<Response> {
       return jsonResponse({ error: "expected {generatedAt, projects: [{name, ...}]}" }, 400);
     }
     const snapshot = { ...parsed, receivedAt: new Date().toISOString() };
-    const tmp = PROJECTS_PATH + ".tmp";
-    fs.writeFileSync(tmp, JSON.stringify(snapshot));
-    fs.renameSync(tmp, PROJECTS_PATH);
+    try { atomicWriteOwnerOnly(PROJECTS_PATH, JSON.stringify(snapshot)); } catch { return jsonResponse({ error: "the snapshot file was refused" }, 500); }
     return jsonResponse({ stored: parsed.projects.length, receivedAt: snapshot.receivedAt });
   }
 
   if (pathname === "/projects" && method === "GET") {
-    if (!fs.existsSync(PROJECTS_PATH)) return jsonResponse({ projects: [], generatedAt: null, receivedAt: null });
-    return new Response(fs.readFileSync(PROJECTS_PATH), {
+    let text: string | null;
+    try { text = readFileNoFollow(PROJECTS_PATH, MAX_REQUEST_BYTES * 4); } catch { return jsonResponse({ error: "the snapshot file was refused" }, 500); }
+    if (text === null) return jsonResponse({ projects: [], generatedAt: null, receivedAt: null });
+    return new Response(text, {
       headers: { "content-type": "application/json" },
     });
   }

@@ -5,9 +5,9 @@
  * session, the sequence range and the count, each time. The loss is also written into the buffer as
  * a `risk` event so it reaches the store. Buffered events leave only when the store has taken them.
  */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, writeSync } from "node:fs";
+import { closeSync, readSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { atomicWriteOwnerOnly, ensureOwnerDir, withLock } from "./safe-fs.ts";
+import { atomicWriteOwnerOnly, ensureOwnerDir, openOwnerAppend, readOwnerFile, withLock } from "./safe-fs.ts";
 
 export type CaptureLoss = {
   machine_id: string; session_id: string; from_seq: number; to_seq: number; count_dropped: number; recorded_at: string;
@@ -31,9 +31,9 @@ export class CaptureBuffer {
 
   /** Whole, parseable lines only: a torn record left by a crash is skipped. */
   private lines(): string[] {
-    let st; try { st = lstatSync(this.path); } catch { return []; }
-    if (st.isSymbolicLink() || !st.isFile()) throw new Error("buffer file is not a regular file");
-    return readFileSync(this.path, "utf8").split("\n").filter((l) => { if (!l) return false; try { JSON.parse(l); return true; } catch { return false; } });
+    const text = readOwnerFile(this.path);
+    if (text === null) return [];
+    return text.split("\n").filter((l) => { if (!l) return false; try { JSON.parse(l); return true; } catch { return false; } });
   }
 
   /** The buffer's lock is held for every append, compaction and removal, so no process rewrites the file under another. */
@@ -49,15 +49,13 @@ export class CaptureBuffer {
   appendWith(build: () => Record<string, any>): Record<string, any> {
     return this.locked(() => {
       const event = build();
-      const fd = openSync(this.path, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+      const { fd, size } = openOwnerAppend(this.path);
       try {
-        const st = fstatSync(fd);
-        if (!st.isFile() || (st.mode & 0o077) !== 0) throw new Error("buffer file is not an owner-only regular file");
         let torn = false;
-        if (st.size > 0) { const one = Buffer.alloc(1); readSync(fd, one, 0, 1, st.size - 1); torn = one[0] !== 0x0a; }
+        if (size > 0) { const one = Buffer.alloc(1); readSync(fd, one, 0, 1, size - 1); torn = one[0] !== 0x0a; }
         const line = (torn ? "\n" : "") + JSON.stringify(event) + "\n";
         writeSync(fd, line);
-        if (st.size + line.length > this.o.limitBytes) this.compactLocked();
+        if (size + line.length > this.o.limitBytes) this.compactLocked();
       } finally { closeSync(fd); }
       return event;
     });

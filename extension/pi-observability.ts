@@ -1,11 +1,11 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import * as crypto from "node:crypto";
-import * as fs from "node:fs";
 import { tokensPerSecond } from "../adapters/shared/speed.ts";
 import * as path from "node:path";
 import { SeqSource } from "../adapters/shared/producer-state.ts";
 import { machineIdOrUnavailable } from "../adapters/shared/machine-id.ts";
 import { toEnvelopeForm, sessionClassOf } from "../adapters/shared/envelope-form.ts";
+import { readFileNoFollow } from "../adapters/shared/safe-fs.ts";
 import { loopbackIntake } from "../adapters/shared/loopback.ts";
 import { redactValue, redactText } from "../adapters/shared/redact.ts";
 import { CaptureBuffer } from "../adapters/shared/buffer.ts";
@@ -45,9 +45,10 @@ function loadEnv(cwd: string) {
     path.join(cwd, ".env.local"),
   ];
   for (const envPath of envPaths) {
-    if (fs.existsSync(envPath)) {
+    {
       try {
-        const content = fs.readFileSync(envPath, "utf8");
+        const content = readFileNoFollow(envPath);
+        if (content === null) continue;
         for (const line of content.split("\n")) {
           const trimmed = line.trim();
           if (!trimmed || trimmed.startsWith("#")) continue;
