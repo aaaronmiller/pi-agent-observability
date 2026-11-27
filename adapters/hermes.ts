@@ -27,7 +27,7 @@
  *
  * Environment:
  *   OBS_SERVER_URL   (default: http://127.0.0.1:43190)
- *   OBS_AUTH_TOKEN   (default: devtoken)
+ *   OBS_AUTH_TOKEN   (required; no default)
  *   OBS_POOL         (default: hermes)
  *   HERMES_HOOK_EVENT (set by Hermes Agent)
  */

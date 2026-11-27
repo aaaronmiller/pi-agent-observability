@@ -101,7 +101,7 @@ Each cross-review posts back here with: 🟢 ship / 🟡 fix-then-ship / 🔴 bl
 ## Done criteria for v3
 
 - [ ] `scripts/validate-swimlane.ts` exit-0 with new T1–T4 assertions.
-- [ ] `OBS_AUTH_TOKEN=devtoken bash scripts/smoke-server.sh` still green.
+- [ ] `OBS_AUTH_TOKEN="$OBS_AUTH_TOKEN" bash scripts/smoke-server.sh` still green.
 - [ ] Headless screenshot of single + swimlane with all polish features visible at `artifacts/v3-*.png`.
 - [ ] URL state round-trip works (refresh restores).
 - [ ] Per-session cost+token shown in sidebar and lane header.

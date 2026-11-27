@@ -16,7 +16,7 @@
 #
 # Environment:
 #   OBS_SERVER_URL   (default: http://127.0.0.1:43190)
-#   OBS_AUTH_TOKEN   (default: devtoken)
+#   OBS_AUTH_TOKEN   (required; no default)
 #
 # The pi extension (global) is always installed automatically.
 # ═══════════════════════════════════════════════════════════════════════════
@@ -28,7 +28,8 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 ADAPTERS_DIR="$REPO_DIR/adapters"
 OBS_SERVER="${OBS_SERVER_URL:-http://127.0.0.1:43190}"
-OBS_TOKEN="${OBS_AUTH_TOKEN:-devtoken}"
+OBS_TOKEN="${OBS_AUTH_TOKEN:-}"
+[ -n "$OBS_TOKEN" ] || { echo "Set OBS_AUTH_TOKEN in your environment first (the variable that holds the access token)." >&2; exit 1; }
 
 BUN="$(command -v bun || true)"
 
@@ -331,7 +332,7 @@ main() {
   echo "╚══════════════════════════════════════════════════════════════╝"
   echo ""
   echo "  Server: $OBS_SERVER"
-  echo "  Token:  ${OBS_TOKEN:0:6}..."
+  echo "  Token:  read from OBS_AUTH_TOKEN"
   echo "  Adapters: $ADAPTERS_DIR"
   echo ""
 
@@ -431,7 +432,7 @@ main() {
   echo "║     cd $REPO_DIR && just obs                               ║"
   echo "║                                                            ║"
   echo "║   Then open:                                               ║"
-  echo "║     http://127.0.0.1:43190/?token=$OBS_TOKEN               ║"
+  echo "║     http://127.0.0.1:43190/                                   ║"
   echo "╚══════════════════════════════════════════════════════════════╝"
   echo ""
 }

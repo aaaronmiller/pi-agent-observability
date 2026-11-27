@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TOK="${OBS_AUTH_TOKEN:-devtoken}"
+TOK="${OBS_AUTH_TOKEN:?set OBS_AUTH_TOKEN in your environment first}"
 URL="${OBS_SERVER_URL:-http://127.0.0.1:43190}"
 EXT="$ROOT/extension/pi-observability.ts"
 

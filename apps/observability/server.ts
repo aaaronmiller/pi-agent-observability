@@ -17,6 +17,8 @@ import { ingestBatch } from "./intake.js";
 import { loadSettings, settingValue } from "./settings.js";
 import { createReadService } from "./read-interface/service.js";
 import { staleSecondsFrom } from "./read-interface/answers.js";
+import { redactValue } from "../../adapters/shared/redact.js";
+import { checkBind, createAccess } from "./access.js";
 import { WatchdogRunner } from "./watchdog/runner.js";
 import { allRules } from "./watchdog/rules.js";
 import { MAX_BATCH } from "../../shared/envelope.js";
@@ -24,7 +26,9 @@ import { MAX_BATCH } from "../../shared/envelope.js";
 // ─── Config ─────────────────────────────────────────────────────────────────
 
 const PORT = parseInt(process.env.OBS_PORT ?? "43190", 10);
-const HOST = process.env.OBS_HOST ?? "127.0.0.1";
+const settingsResult = loadSettings({ file: process.env.OBS_SETTINGS_FILE });
+if (!settingsResult.ok) { console.error(`  settings refused: ${settingsResult.reason}`); process.exit(1); }
+const HOST = process.env.OBS_HOST ?? settingValue<string>(settingsResult.settings, "listen_address");
 // Resolve database path: if OBS_DB_PATH env is set, use it as is.
 // Otherwise, default to the "db/obs.db" directory relative to the project root.
 const PROJECT_ROOT = path.resolve(import.meta.dir, "../..");
@@ -35,32 +39,29 @@ const PROJECTS_PATH = process.env.OBS_PROJECTS_PATH ?? path.join(path.dirname(DB
 
 // Ensure parent folder exists (e.g. "db/" directory) before initializing SQLite
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-const AUTH_TOKEN = process.env.OBS_AUTH_TOKEN ?? crypto.randomUUID?.() ?? "dev";
+// The token comes only from the variable the setting names; there is no generated or default token.
+const AUTH_TOKEN: string | null = process.env[settingValue<string>(settingsResult.settings, "access_token_variable")] || null;
+const bindCheck = checkBind(HOST, AUTH_TOKEN);
+if (!bindCheck.ok) { console.error(`  refusing to start: ${bindCheck.reason}`); process.exit(1); }
+const access = createAccess({ token: AUTH_TOKEN, loopbackOnly: ["127.0.0.1", "::1", "localhost"].includes(HOST) });
+if (!AUTH_TOKEN) console.error(`  no access token is set in ${settingValue<string>(settingsResult.settings, "access_token_variable")}: every request that needs access will be refused`);
 const VERSION = "0.1.0";
-// Browser-openable UI URL with the token baked in. The UI's API + SSE calls are
-// auth-walled, so opening the bare host:port (no ?token=) yields a blank UI.
-// Print this so copy/paste straight from the boot banner just works.
-const OPEN_URL = `http://${HOST}:${PORT}/?token=${encodeURIComponent(AUTH_TOKEN)}`;
 
 // ─── Init ───────────────────────────────────────────────────────────────────
 
-const settingsResult = loadSettings({ file: process.env.OBS_SETTINGS_FILE });
-if (!settingsResult.ok) { console.error(`  settings refused: ${settingsResult.reason}`); process.exit(1); }
 // The new event store: a new file in owner-only local state, never the old store file (held H-13).
 const eventStore = openEventStore(process.env.OBS_EVENT_STORE ?? settingValue<string>(settingsResult.settings, "store_path"));
 
 // The watchdog runs inside this process; it adds no process of its own.
 new WatchdogRunner(eventStore, allRules(settingValue<number>(settingsResult.settings, "alert_time"))).start();
 
-const readService = createReadService({ store: () => eventStore, staleSeconds: staleSecondsFrom(settingValue<any[]>(settingsResult.settings, "source_list")), token: process.env.OBS_AUTH_TOKEN ?? null, retention: { value: settingValue(settingsResult.settings, "retention"), standing: settingsResult.settings.retention.standing } });
+const readService = createReadService({ store: () => eventStore, staleSeconds: staleSecondsFrom(settingValue<any[]>(settingsResult.settings, "source_list")), token: AUTH_TOKEN, retention: { value: settingValue(settingsResult.settings, "retention"), standing: settingsResult.settings.retention.standing } });
 
 const db: Database = createDb(DB_PATH);
 const q = prepare(db);
 const startTime = Date.now();
 
 console.log(`\n  pi-observability server v${VERSION}`);
-console.log(`  UI:    ${OPEN_URL}`);
-console.log(`  Token: ${AUTH_TOKEN}`);
 console.log(`  DB:    ${DB_PATH}\n`);
 
 // ─── SSE subscriber registry ────────────────────────────────────────────────
@@ -127,37 +128,19 @@ setInterval(() => {
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json", "access-control-allow-origin": "*" },
+    headers: { "content-type": "application/json" },
   });
 }
 
 function textResponse(body: string, status: number, contentType: string): Response {
   return new Response(body, {
     status,
-    headers: { "content-type": contentType, "access-control-allow-origin": "*" },
+    headers: { "content-type": contentType },
   });
 }
 
-function readTokenFromQuery(url: URL): string | null {
-  return url.searchParams.get("token");
-}
-
 function checkAuth(req: Request): boolean {
-  // Check Authorization header
-  const auth = req.headers.get("authorization");
-  if (auth) {
-    const parts = auth.split(" ");
-    if (parts.length === 2 && parts[0].toLowerCase() === "bearer" && parts[1] === AUTH_TOKEN) {
-      return true;
-    }
-    return false;
-  }
-  // Check ?token= query param
-  const url = new URL(req.url);
-  const qToken = url.searchParams.get("token");
-  if (qToken && qToken === AUTH_TOKEN) return true;
-
-  return false;
+  return access.check(req).ok;
 }
 
 /**
@@ -251,16 +234,16 @@ async function handle(req: Request): Promise<Response> {
   const pathname = url.pathname;
   const method = req.method.toUpperCase();
 
+  if (!access.hostOk(req)) return jsonResponse({ error: "host not allowed" }, 403);
+  if (!access.originOk(req)) return jsonResponse({ error: "cross-origin requests are refused" }, 403);
+
   // OPTIONS — CORS preflight
-  if (method === "OPTIONS") {
-    return new Response(null, {
-      status: 204,
-      headers: {
-        "access-control-allow-origin": "*",
-        "access-control-allow-methods": "GET, POST, OPTIONS",
-        "access-control-allow-headers": "Authorization, Content-Type",
-      },
-    });
+  if (method === "OPTIONS") return access.preflight();
+
+  // Login: a bearer header once, then a session cookie. GET answers whether this browser is signed in.
+  if (pathname === "/login") {
+    if (method === "POST") return access.login(req);
+    return access.check(req).ok ? jsonResponse({ ok: true }) : jsonResponse({ error: "unauthorized" }, 401);
   }
 
   // ── Unauthenticated routes ─────────────────────────────────────────────
@@ -322,7 +305,7 @@ async function handle(req: Request): Promise<Response> {
     const list = Array.isArray(parsed) ? parsed : [parsed];
     if (list.some((e: any) => e && typeof e === "object" && "envelope_version" in e)) {
       if (list.length > MAX_BATCH) return jsonResponse({ error: "batch too large" }, 413);
-      return jsonResponse(ingestBatch(eventStore, list));
+      return jsonResponse(ingestBatch(eventStore, list, { redact: (p) => redactValue(p) as Record<string, unknown> }));
     }
 
     // Durable-agent-core envelopes arrive in their own shape; map them onto ObsEvents first.
@@ -343,6 +326,7 @@ async function handle(req: Request): Promise<Response> {
       // A missing sequence is not 0 (stack constitution IV): the event is refused.
       if (!Number.isSafeInteger(evt.seq)) { rejected.push(evt.event_id); continue; }
       evt.cwd = evt.cwd ?? "";
+      evt.payload = redactValue(evt.payload) as any; // key-shaped values are removed before storing
 
       const ingestedId = ingestEvent(evt as ObsEvent);
       if (ingestedId) {
@@ -563,7 +547,7 @@ async function handle(req: Request): Promise<Response> {
   if (pathname === "/projects" && method === "GET") {
     if (!fs.existsSync(PROJECTS_PATH)) return jsonResponse({ projects: [], generatedAt: null, receivedAt: null });
     return new Response(fs.readFileSync(PROJECTS_PATH), {
-      headers: { "content-type": "application/json", "access-control-allow-origin": "*" },
+      headers: { "content-type": "application/json" },
     });
   }
 
@@ -593,7 +577,6 @@ async function handle(req: Request): Promise<Response> {
         "content-type": "text/event-stream",
         "cache-control": "no-cache",
         "connection": "keep-alive",
-        "access-control-allow-origin": "*",
       },
     });
   }
@@ -611,4 +594,4 @@ Bun.serve({
 });
 
 console.log(`  Listening on http://${HOST}:${PORT}`);
-console.log(`  Open the UI →  ${OPEN_URL}\n`);
+console.log(access.banner({ host: HOST, port: PORT, storePath: "the new owner-only event store" }));

@@ -10,14 +10,15 @@
  *
  * The server URL and auth token are read from environment variables:
  *   OBS_SERVER_URL   (default: http://127.0.0.1:43190)
- *   OBS_AUTH_TOKEN   (default: devtoken)
+ *   OBS_AUTH_TOKEN   (required for a server that checks access; no default)
  */
 
 import { producerName, SeqSource } from "./producer-state.ts";
 import { machineIdOrUnavailable } from "./machine-id.ts";
+import { redactValue } from "./redact.ts";
 
 const OBS_SERVER = process.env.OBS_SERVER_URL ?? "http://127.0.0.1:43190";
-const OBS_TOKEN = process.env.OBS_AUTH_TOKEN ?? "devtoken";
+const OBS_TOKEN = process.env.OBS_AUTH_TOKEN ?? "";
 
 // ─── Event envelope types (subset of shared/types.ts) ──────────────────────
 
@@ -191,7 +192,7 @@ export class ObsClient {
       tags: this.sessionInfo.tags,
       provider: this.sessionInfo.provider,
       model: this.sessionInfo.model,
-      payload,
+      payload: redactValue(payload) as P,
       seq,
       producer_id: this.seqSource.producerId,
       producer_epoch: this.seqSource.epoch,

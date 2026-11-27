@@ -15,7 +15,7 @@
  *
  * Environment:
  *   OBS_SERVER_URL   (default: http://127.0.0.1:43190)
- *   OBS_AUTH_TOKEN   (default: devtoken)
+ *   OBS_AUTH_TOKEN   (required; no default)
  *   PI_SESSION_DIR   (default: ~/.pi/agent/sessions)
  *
  * Design:
@@ -32,7 +32,7 @@ import { join, basename } from "node:path";
 import * as crypto from "node:crypto";
 
 const SERVER = process.env.OBS_SERVER_URL ?? "http://127.0.0.1:43190";
-const TOKEN = process.env.OBS_AUTH_TOKEN ?? "devtoken";
+const TOKEN = process.env.OBS_AUTH_TOKEN ?? "";
 const PI_SESSION_DIR = process.env.PI_SESSION_DIR ?? join(process.env.HOME || "~", ".pi", "agent", "sessions");
 const DRY_RUN = process.argv.includes("--dry-run");
 const SINCE_DAYS = (() => {

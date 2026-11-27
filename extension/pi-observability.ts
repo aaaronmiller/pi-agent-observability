@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { SeqSource } from "../adapters/shared/producer-state.ts";
 import { machineIdOrUnavailable } from "../adapters/shared/machine-id.ts";
+import { redactValue } from "../adapters/shared/redact.ts";
 import {
   truncateToBytes,
   MAX_TEXT_FIELD,
@@ -251,7 +252,7 @@ function createEventEnvelope<T>(
     tags: sessionInfo.tags,
     provider: sessionInfo.provider,
     model: sessionInfo.model,
-    payload,
+    payload: redactValue(payload) as T,
     seq,
     producer_id: "pi-extension",
     producer_epoch: seqSource?.epoch,

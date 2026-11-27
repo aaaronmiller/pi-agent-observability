@@ -2,7 +2,7 @@ set dotenv-load := true
 set shell := ["bash", "--login", "-e", "-o", "pipefail", "-c"]
 
 obs_port := env_var_or_default("OBS_PORT", "43190")
-obs_token := env_var_or_default("OBS_AUTH_TOKEN", "devtoken")
+obs_token := env_var_or_default("OBS_AUTH_TOKEN", "")
 obs_url := env_var_or_default("OBS_SERVER_URL", "http://127.0.0.1:" + obs_port)
 steelman_port := env_var_or_default("STEELMAN_PORT", "45210")
 steelman_web_port := env_var_or_default("STEELMAN_WEB_PORT", "51730")
@@ -44,7 +44,7 @@ all watch="0":
   #!/usr/bin/env bash
   set -euo pipefail
   obs_port="${OBS_PORT:-43190}"
-  obs_token="${OBS_AUTH_TOKEN:-devtoken}"
+  obs_token="${OBS_AUTH_TOKEN:?set OBS_AUTH_TOKEN in your environment first}"
   obs_url="${OBS_SERVER_URL:-http://127.0.0.1:${obs_port}}"
   app_port="${STEELMAN_PORT:-45210}"
   web_port="${STEELMAN_WEB_PORT:-51730}"
@@ -116,7 +116,7 @@ all watch="0":
 
   echo
   echo "All services are up:"
-  echo "  observability: http://127.0.0.1:${obs_port}/?token=${obs_token}"
+  echo "  observability: http://127.0.0.1:${obs_port}/  (sign in with the access token)"
   echo "  steelman web:  http://127.0.0.1:${web_port}"
   echo "  steelman API:  http://127.0.0.1:${app_port}"
   echo

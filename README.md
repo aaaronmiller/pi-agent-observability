@@ -64,7 +64,7 @@ just all                                          # clears pinned ports, boots o
 Default endpoints after `just all`:
 
 ```txt
-observability: http://127.0.0.1:43190/?token=devtoken
+observability: http://127.0.0.1:43190/
 Steelman API:  http://127.0.0.1:45210
 Steelman web:  http://127.0.0.1:51730
 ```
@@ -269,7 +269,7 @@ There's a real cost, and it's worth naming: visual specs are slower and more exp
 Things this stack does well, things it doesn't try to do, and the failure modes that are honestly worth knowing.
 
 - **Single-host only.** SQLite + a single Bun process. No multi-node ingest, no Postgres, no S3 archive. Scale path is intentional: spin up a second instance under a different port and namespace by pool/tag.
-- **Devtoken in the URL.** The default `OBS_AUTH_TOKEN=devtoken` is fine on `127.0.0.1`. Anywhere else, set a real token and don't share screenshots that include `?token=…`.
+- **Token in the URL.** There is no default token and none is accepted in an address: set `OBS_AUTH_TOKEN` in your environment; the UI signs in once and keeps a session cookie.
 - **Extension batches up to 50.** Burst-heavy agents can lag the UI by ~1s under load. The queue drops oldest on overflow (logged, never silent). Tune `EVT_BATCH_MAX` in the extension if your workload needs it.
 - **No retroactive backfill.** Events are stored on arrival. If your extension was disabled mid-run, that turn is gone; there's no Pi-session-log replayer (yet).
 - **WAL files in `db/`.** `obs.db-wal` and `obs.db-shm` are real files. `.gitignore` covers them via `*.db*`. If you want a portable snapshot, `just backup` does the right thing.

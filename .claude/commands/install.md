@@ -87,10 +87,10 @@ If unauthenticated, instruct: run `pi` interactively, then `/login` and follow t
 This project ships with safe defaults — no env vars are strictly required for local dev.
 
 ```bash
-test -f .env && echo "✓ .env present" || echo "⚠ no .env — copy .env.sample → .env to override defaults (OBS_AUTH_TOKEN falls back to \"devtoken\")"
+test -f .env && echo "✓ .env present" || echo "⚠ no .env — copy .env.sample → .env to override defaults (OBS_AUTH_TOKEN has no default: set it in your environment)"
 ```
 
-Every env var is optional and documented with its default in `.env.sample` — copy it to `.env` and edit only what you need. The most commonly touched: `OBS_AUTH_TOKEN` (shared token, default `devtoken`), `STEELMAN_AGENT_MODEL` / `STEELMAN_AGENT_MODEL_PROVIDER` (default `gemini-3.5-flash` / `google`), and `FIRECRAWL_BIN` (used by `steelman_research`; falls back to a dependency-light DuckDuckGo search when missing).
+Every env var is optional and documented with its default in `.env.sample` — copy it to `.env` and edit only what you need. The most commonly touched: `OBS_AUTH_TOKEN` (shared token, no default), `STEELMAN_AGENT_MODEL` / `STEELMAN_AGENT_MODEL_PROVIDER` (default `gemini-3.5-flash` / `google`), and `FIRECRAWL_BIN` (used by `steelman_research`; falls back to a dependency-light DuckDuckGo search when missing).
 
 ### Step 4 — Install Dependencies
 
@@ -150,7 +150,7 @@ Then the next steps, each as a runnable command with an inline comment:
 
 ```bash
 just all                               # boot obs server + Steelman backend + Steelman web
-open "http://127.0.0.1:43190/?token=devtoken"  # open the observability UI
+open "http://127.0.0.1:43190/"  # open the observability UI
 just agent                             # interactive observed Pi agent — watch its events stream live
 ```
 

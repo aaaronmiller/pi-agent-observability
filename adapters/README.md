@@ -117,7 +117,7 @@ hooks:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `OBS_SERVER_URL` | `http://127.0.0.1:43190` | Observability server URL |
-| `OBS_AUTH_TOKEN` | `devtoken` | Auth token matching the server |
+| `OBS_AUTH_TOKEN` | none (required) | Auth token matching the server; never put in an address |
 | `OBS_POOL` | `claude-code` / `codex-cli` / `hermes` | Pool name for event grouping |
 | `OBS_NAME` | agent name | Friendly agent name in the UI |
 

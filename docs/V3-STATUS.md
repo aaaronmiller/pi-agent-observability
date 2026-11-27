@@ -108,21 +108,21 @@ TOTAL                                          3091 lines
 ## How to use right now
 
 ```bash
-# Server is still running at http://127.0.0.1:43190 (token: devtoken)
-open "http://127.0.0.1:43190/?token=devtoken"
+# Server is still running at http://127.0.0.1:43190 (sign in with the access token)
+open "http://127.0.0.1:43190/"
 
 # Share a deep link to a specific session
-open "http://127.0.0.1:43190/?token=devtoken#view=single&sid=019e623a-6a37-7e05-af70-837da6c7800e"
+open "http://127.0.0.1:43190/#view=single&sid=019e623a-6a37-7e05-af70-837da6c7800e"
 
 # Share a swimlane filter view
-open "http://127.0.0.1:43190/?token=devtoken#view=swimlane&pool=integration-v2&tag=fleet"
+open "http://127.0.0.1:43190/#view=swimlane&pool=integration-v2&tag=fleet"
 
 # Spawn a fresh fleet to populate the UI:
 cd pi-agent-observability
-OBS_AUTH_TOKEN=devtoken bash scripts/spawn-fleet.sh
+OBS_AUTH_TOKEN="$OBS_AUTH_TOKEN" bash scripts/spawn-fleet.sh
 
 # Run the full regression suite:
-OBS_AUTH_TOKEN=devtoken bun scripts/validate-swimlane.ts
+OBS_AUTH_TOKEN="$OBS_AUTH_TOKEN" bun scripts/validate-swimlane.ts
 ```
 
 ## Sign-offs

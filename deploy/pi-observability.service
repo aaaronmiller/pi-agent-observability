@@ -6,7 +6,8 @@ After=network.target
 Type=simple
 WorkingDirectory=%h/code/pi-agent-observability/apps/observability
 Environment=OBS_PORT=43190
-Environment=OBS_AUTH_TOKEN=devtoken
+# The access token is read from an owner-only file the operator creates; this unit never holds its value.
+EnvironmentFile=%E/observability-events/env
 ExecStart=%h/.bun/bin/bun run server.ts
 Restart=on-failure
 RestartSec=3

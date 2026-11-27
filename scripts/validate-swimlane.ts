@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import * as crypto from "node:crypto";
 
-const TOK = process.env.OBS_AUTH_TOKEN || "devtoken";
+const TOK = process.env.OBS_AUTH_TOKEN || "";
 const URL = process.env.OBS_SERVER_URL || "http://127.0.0.1:43190";
 const headers = { "Authorization": `Bearer ${TOK}` };
 
@@ -14,7 +14,7 @@ function assert(condition: boolean, message: string) {
 // ━━ SSE helper ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 async function runSSE(controller: AbortController, events: any[]): Promise<void> {
-  const url = `${URL}/events/stream?pool=integration-v2&tag=fleet&token=${TOK}`;
+  const url = `${URL}/events/stream?pool=integration-v2&tag=fleet`;
   try {
     const response = await fetch(url, { signal: controller.signal });
     if (!response.body) return;
@@ -209,7 +209,7 @@ async function main() {
 
   // 2. Open UI via Playwright directly deep-linked to our stress session
   console.log("[T2] Loading UI in Playwright deep-linked to stress session...");
-  const urlWithHashT2 = `${URL}/?token=${TOK}#view=single&sid=${stressSid}`;
+  const urlWithHashT2 = `${URL}/#view=single&sid=${stressSid}`;
   spawnSync("playwright-cli", ["-s=stress", "open", urlWithHashT2], { encoding: "utf8" });
   
   // Wait for sidebar sessions and events to load
@@ -237,7 +237,7 @@ async function main() {
   // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   console.log("\n--- T3: UI Search/Filter Visibility ---");
 
-  spawnSync("playwright-cli", ["-s=t3", "open", `${URL}/?token=${TOK}#view=single&pool=integration-v2&tag=fleet`], { encoding: "utf8" });
+  spawnSync("playwright-cli", ["-s=t3", "open", `${URL}/#view=single&pool=integration-v2&tag=fleet`], { encoding: "utf8" });
   await new Promise(resolve => setTimeout(resolve, 2000));
 
   // Select the second session item (which is a real fleet agent run containing tool calls) via JS click
@@ -281,7 +281,7 @@ async function main() {
 
   // Load UI with custom hash state
   const testHash = `view=swimlane&pool=integration-v2&tag=fleet`;
-  const urlWithHash = `${URL}/?token=${TOK}#${testHash}`;
+  const urlWithHash = `${URL}/#${testHash}`;
   console.log(`[T4] Launching UI with hash deep-link: ${urlWithHash}`);
   
   spawnSync("playwright-cli", ["-s=t4", "open", urlWithHash], { encoding: "utf8" });

@@ -1,0 +1,43 @@
+/**
+ * Removes key-shaped values before anything is buffered, sent or stored (REQ-024, research R-06).
+ * Works on text and on any nested value; never throws; bounded in depth.
+ */
+export const REDACTED = "[redacted]";
+
+const KEY_NAMES = /(pass(word|wd)?|secret|token|api[_-]?key|auth(orization)?|credential|private[_-]?key|cookie)/i;
+
+const TEXT_PATTERNS: RegExp[] = [
+  /-----BEGIN [A-Z ]*PRIVATE\s+KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE\s+KEY-----|$)/g,
+  /\bBearer\s+[A-Za-z0-9._~+\/=-]{8,}/gi,
+  /\b(?:authorization|proxy-authorization)\s*:\s*\S+(?:\s+\S+)?/gi,
+  /\b[A-Za-z_][A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)[A-Za-z0-9_]*\s*=\s*\S+/gi,
+  /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}/g,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
+  /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\bAIza[0-9A-Za-z_-]{30,}/g,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/g,
+  /\b[A-Za-z]{2,12}key_[A-Za-z0-9_]{16,}/g, // made-up prefixed key strings in fixtures
+];
+
+export function redactText(s: string): string {
+  let out = s;
+  for (const p of TEXT_PATTERNS) out = out.replace(p, REDACTED);
+  return out;
+}
+
+export function redactValue(v: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof v === "string") return redactText(v);
+  if (v === null || typeof v !== "object") return v;
+  if (depth > 12) return REDACTED;
+  if (seen.has(v as object)) return "[cycle]";
+  seen.add(v as object);
+  if (Array.isArray(v)) return v.map((x) => redactValue(x, depth + 1, seen));
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    if (k === "__proto__") continue;
+    out[k] = KEY_NAMES.test(k) && x !== null && typeof x !== "object" ? REDACTED : redactValue(x, depth + 1, seen);
+  }
+  return out;
+}

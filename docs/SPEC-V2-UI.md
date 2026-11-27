@@ -98,7 +98,7 @@ On SSE 'event':
 ## Validation (end-to-end)
 
 1. **Multi-agent harness** (`scripts/spawn-fleet.sh`) — spawns 3 short-running pi sessions concurrently against the live server. Different `--o-name`, same `--o-pool`, same `--o-tag`. Each session does 2-3 tool calls so events interleave.
-2. **Headless screenshot** — Playwright loads `http://127.0.0.1:43190/?token=devtoken#swimlane`, selects all 3 sessions, waits for stream, snapshots PNG.
+2. **Headless screenshot** — Playwright loads `http://127.0.0.1:43190/#swimlane`, selects all 3 sessions, waits for stream, snapshots PNG.
 3. **DOM assertions** — count `.lane-column` elements, count `.evt-row` per lane, confirm at least one `tool_call` and one `tool_result` per lane.
 4. **Interleave proof** — bash check: parse session_ids from `/sessions/:id/events` and confirm events from different sessions are interleaved in `/events/stream` by inspecting their `ts` field.
 

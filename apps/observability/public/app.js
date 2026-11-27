@@ -7,9 +7,8 @@
 // ─── State ──────────────────────────────────────────────────────────────────
 
 const STATE = {
-  // V3 regression fix: token must come from ?token=… query param. The hash is
-  // for shareable view-state only; we don't want the token in shared URLs.
-  token: new URLSearchParams(location.search).get("token") ?? "",
+  // No token is held or put in an address: sign-in sets a session cookie (see ensureLogin below).
+  token: "",
   view: "single", mode: "form", pool: "", tag: "", search: "", sort: "latest", hideAfter: "30m", showHidden: false,
   typeFilter: new Set(), autoScroll: true,
   selectedSessionId: null, sessions: [], events: [], sessionsLoaded: false,
@@ -182,6 +181,18 @@ function renderDetailHTML(evt) {
 }
 
 // ─── API helpers ────────────────────────────────────────────────────────────
+
+// Sign in once: the token is typed, sent in a request header, and never stored or placed in an address.
+(function ensureLogin() {
+  try {
+    const check = new XMLHttpRequest(); check.open("GET", "/login", false); check.send();
+    if (check.status === 200) return;
+    const t = window.prompt("Access token");
+    if (!t) return;
+    const login = new XMLHttpRequest(); login.open("POST", "/login", false);
+    login.setRequestHeader("Authorization", "Bearer " + t); login.send();
+  } catch (e) { /* the page loads; calls that need access are refused */ }
+})();
 
 function authHeaders() {
   return STATE.token ? { "Authorization": `Bearer ${STATE.token}` } : {};
@@ -1087,7 +1098,6 @@ function connectSSE() {
   if (STATE.pool) params.pool = STATE.pool;
   if (STATE.tag) params.tag = STATE.tag;
   if (STATE.view === "single" && STATE.selectedSessionId) params.session_id = STATE.selectedSessionId;
-  if (STATE.token) params.token = STATE.token;
   const url = apiUrl("/events/stream", params);
 
   es = new EventSource(url);

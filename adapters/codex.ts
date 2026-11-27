@@ -18,7 +18,7 @@
  *
  * Environment:
  *   OBS_SERVER_URL   (default: http://127.0.0.1:43190)
- *   OBS_AUTH_TOKEN   (default: devtoken)
+ *   OBS_AUTH_TOKEN   (required; no default)
  *   OBS_POOL         (default: codex-cli)
  *   OBS_TAGS         comma-separated tags added to every event (for example a task id: MT-152)
  *   DSCTL_RUN_ID     when set by a delegated run, added as the tag run:<id>
