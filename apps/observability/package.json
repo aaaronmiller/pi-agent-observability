@@ -9,6 +9,6 @@
     "smoke": "bash ../../scripts/smoke-server.sh"
   },
   "dependencies": {
-    "@types/bun": "latest"
+    "@types/bun": "1.3.14"
   }
 }
