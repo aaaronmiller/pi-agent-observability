@@ -14,6 +14,8 @@ export type Reading<T = number | string | null> = {
   last_known_at?: string;
   /** Why a value is unavailable, when the reader knows. */
   reason?: string;
+  /** Whether the figure was declared by the agent (status header) or measured by an adapter; absent when unavailable. */
+  basis?: "declared" | "measured";
 };
 
 export function makeReading<T = number | string | null>(r: Reading<T>): Reading<T> {

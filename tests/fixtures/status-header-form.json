@@ -1,0 +1,12 @@
+{
+  "form_version": "1",
+  "marker": "status-header",
+  "fields": {
+    "context_window_size": "number",
+    "context_in_use": "number",
+    "compaction_level": "number",
+    "compaction_count": "number",
+    "tokens_used": "number",
+    "status_line": "text"
+  }
+}

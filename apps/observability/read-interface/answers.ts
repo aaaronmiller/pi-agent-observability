@@ -3,7 +3,7 @@ import type { EventStore, StoredEvent } from "../db.js";
 import { gapsOf } from "../watchdog/gaps.js";
 import { coverageEntries } from "../watchdog/coverage.js";
 import { STATES } from "../../../shared/envelope.js";
-import { applyStaleness, makeReading, type Reading } from "../../../shared/reading.js";
+import { applyStaleness, conflicting, makeReading, type Reading } from "../../../shared/reading.js";
 
 export type Ctx = {
   nowMs: number;
@@ -56,13 +56,37 @@ export function sessionAnswer(store: EventStore, session: string, ctx: Ctx) {
   return { found: true, readings, events: identity };
 }
 
+const HEADER_EVENT = "status_header.figures";
+
+/**
+ * The eight agent figures (REQ-009), each a Reading marked measured or declared. A declared figure comes from the agent's
+ * status header; a measured one from an adapter. Both given and different: `conflicting`, the declared value kept as the
+ * last known value (REQ-156). An agent whose replies carry no header is reported in `header` (REQ-156).
+ */
 export function agentFiguresAnswer(store: EventStore, session: string, ctx: Ctx) {
   const events = byTime(store.eventsOfSession(session));
-  const readings = AGENT_FIGURES.map((f) => {
-    const e = latestWith(events, f);
-    return e ? rd(e, session, f, e.payload[f], ctx) : gone(session, f, ctx);
+  const measuredEvents = events.filter((e) => e.name !== HEADER_EVENT);
+  const headerEvents = events.filter((e) => e.name === HEADER_EVENT);
+  const declaredOf = (f: string): Reading | null => {
+    for (let i = headerEvents.length - 1; i >= 0; i--) {
+      const own = ownReading((headerEvents[i].payload as any)?.fields?.[f]);
+      if (own && own.state !== "unavailable") return { ...rd(headerEvents[i], session, f, (headerEvents[i].payload as any).fields[f], ctx), basis: "declared" };
+    }
+    return null;
+  };
+  const readings = AGENT_FIGURES.map((f): Reading => {
+    const e = latestWith(measuredEvents, f);
+    const measured: Reading | null = e ? { ...rd(e, session, f, e.payload[f], ctx), basis: "measured" } : null;
+    const declared = declaredOf(f);
+    if (measured && declared && measured.value !== declared.value) return { ...conflicting(declared, measured), basis: "measured" };
+    return measured ?? declared ?? gone(session, f, ctx);
   });
-  return { found: events.length > 0, readings };
+  const last = headerEvents[headerEvents.length - 1];
+  const header_state = last ? String((last.payload as any).header_state ?? "unavailable") : "absent";
+  return {
+    found: events.length > 0, readings,
+    header: { header_state, replies_with_header: headerEvents.filter((e) => (e.payload as any).header_state === "parsed").length, lacks_header: !headerEvents.some((e) => (e.payload as any).header_state === "parsed") },
+  };
 }
 
 export function alertsAnswer(store: EventStore) {
