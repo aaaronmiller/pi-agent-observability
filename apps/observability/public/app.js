@@ -3,6 +3,7 @@
  * Swimlane mode delegated to swimlane.js. IIFE-wrapped for scope isolation.
  */
 (function() {
+const { html, mount, joinSafe } = window.OBSDOM;
 
 // ─── State ──────────────────────────────────────────────────────────────────
 
@@ -168,16 +169,16 @@ function renderDetailHTML(evt) {
   const chips = [];
   if (evt.type === "tool_result" && evt.payload?.details_summary?.exit_code !== undefined) {
     const ec = evt.payload.details_summary.exit_code;
-    chips.push(`<span class="exit-chip ${ec !== 0 ? 'err' : 'ok'}">exit ${ec}</span>`);
+    chips.push(html`<span class="exit-chip ${ec !== 0 ? 'err' : 'ok'}">exit ${ec}</span>`);
   }
   if (evt.type === "assistant_message") {
-    if (evt.payload?.stop_reason) chips.push(`<span class="exit-chip ok">${evt.payload.stop_reason}</span>`);
-    if (evt.payload?.latency_ms) chips.push(`<span class="exit-chip ok">${evt.payload.latency_ms}ms</span>`);
-    if (evt.payload?.turn_index !== undefined) chips.push(`<span class="exit-chip ok">turn ${evt.payload.turn_index}</span>`);
+    if (evt.payload?.stop_reason) chips.push(html`<span class="exit-chip ok">${evt.payload.stop_reason}</span>`);
+    if (evt.payload?.latency_ms) chips.push(html`<span class="exit-chip ok">${evt.payload.latency_ms}ms</span>`);
+    if (evt.payload?.turn_index !== undefined) chips.push(html`<span class="exit-chip ok">turn ${evt.payload.turn_index}</span>`);
   }
-  const cBtn = `<button class="copy-btn" onclick="event.stopPropagation();OBS.copyEvent('${evt.event_id}')">📋</button>`;
-  const wBtn = `<button class="wrap-btn" onclick="event.stopPropagation();let p=this.parentElement.querySelector('pre');p.style.whiteSpace=p.style.whiteSpace==='pre-wrap'?'pre':'pre-wrap';this.textContent=p.style.whiteSpace==='pre-wrap'?'↩':'→'">→</button>`;
-  return `${cBtn}${wBtn}${chips.join(" ")}<pre>${escapeHtml(JSON.stringify(evt.payload, null, 2))}</pre>`;
+  const cBtn = html`<button class="copy-btn" data-copy-event="${evt.event_id}">📋</button>`;
+  const wBtn = html`<button class="wrap-btn" data-wrap-toggle="1">→</button>`;
+  return html`${cBtn}${wBtn}${joinSafe(chips, " ")}<pre>${JSON.stringify(evt.payload, null, 2)}</pre>`;
 }
 
 // ─── API helpers ────────────────────────────────────────────────────────────
@@ -330,15 +331,15 @@ function renderAgentSubnav() {
   if (!info) { sessionSubnav.style.display = "none"; return; }
   sessionSubnav.style.display = "flex";
   const tagsHtml = info.tags.length
-    ? info.tags.map(t => `<span class="snav-tag">${escapeHtml(t)}</span>`).join("")
-    : `<span class="snav-tag dim">no tags</span>`;
+    ? joinSafe(info.tags.map(t => html`<span class="snav-tag">${t}</span>`), "")
+    : html`<span class="snav-tag dim">no tags</span>`;
   const ctxPctUsed = info.contextTotal ? Math.round((info.contextUsed / info.contextTotal) * 100) : 0;
   const ctxBarColor = ctxPctUsed > 90 ? "var(--red)" : ctxPctUsed > 70 ? "var(--orange)" : "var(--green)";
-  sessionSubnav.innerHTML = `
+  mount(sessionSubnav, html`
     <div class="snav-group snav-identity">
-      <div class="snav-name" title="${escapeHtml(info.sid)}">${escapeHtml(info.name)}</div>
-      <div class="snav-sid"><code>${info.shortSid}</code>${info.model ? `<span class="snav-model">${escapeHtml(info.model)}</span>` : ""}</div>
-      <div class="snav-tags"><span class="snav-pool">${escapeHtml(info.pool)}</span>${tagsHtml}</div>
+      <div class="snav-name" title="${info.sid}">${info.name}</div>
+      <div class="snav-sid"><code>${info.shortSid}</code>${info.model ? html`<span class="snav-model">${info.model}</span>` : ""}</div>
+      <div class="snav-tags"><span class="snav-pool">${info.pool}</span>${tagsHtml}</div>
     </div>
     <div class="snav-group snav-stats">
       <div class="snav-stat"><span class="snav-label">events</span><span class="snav-value">${info.eventCount}</span></div>
@@ -362,7 +363,7 @@ function renderAgentSubnav() {
       </div>
       <div class="snav-context-bar"><div class="snav-context-bar-fill" style="width:${ctxPctUsed}%;background:${ctxBarColor}"></div></div>
     </div>
-  `;
+  `);
 }
 
 function setSingleSessionControlsVisible(visible) {
@@ -453,10 +454,8 @@ async function fetchSessionFilters() {
     // Populate dropdowns (preserve selection)
     const selModel = modelFilter.value;
     const selProvider = providerFilter.value;
-    modelFilter.innerHTML = '<option value="">all models</option>' +
-      STATE.filterModels.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("");
-    providerFilter.innerHTML = '<option value="">all providers</option>' +
-      STATE.filterProviders.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join("");
+    mount(modelFilter, html`<option value="">all models</option>${STATE.filterModels.map(m => html`<option value="${m}">${m}</option>`)}`);
+    mount(providerFilter, html`<option value="">all providers</option>${STATE.filterProviders.map(p => html`<option value="${p}">${p}</option>`)}`);
     if (selModel) modelFilter.value = selModel;
     if (selProvider) providerFilter.value = selProvider;
   } catch { /* ignore */ }
@@ -618,7 +617,7 @@ function clearSelectedSession() {
   STATE.seenIds = new Set();
   STATE.lastEventTs = null;
   paneLabel.textContent = "Select a session";
-  eventView.innerHTML = '<div class="empty-state"><span class="icon">◈</span>Select a session from the sidebar</div>';
+  mount(eventView, html`<div class="empty-state"><span class="icon">◈</span>Select a session from the sidebar</div>`);
   setSingleSessionControlsVisible(false);
   renderSessions();
   updateAgeTicker();
@@ -635,7 +634,7 @@ function renderSessions() {
   }
   if (!filtered.length) {
     if (!STATE.sidebarCollapsed) {
-      sessionList.innerHTML = '<div style="padding:10px;color:var(--muted);font-size:11px">no sessions</div>';
+      mount(sessionList, html`<div style="padding:10px;color:var(--muted);font-size:11px">no sessions</div>`);
     }
     return;
   }
@@ -658,9 +657,9 @@ function renderSessions() {
     const costStr = stats ? `$${stats.total_cost.toFixed(4)} · ${fmtTokens(stats.total_tokens)} tk` : "";
     const hasErr = stats && stats.error_count > 0;
     const isAckd = STATE.ackd.has(s.session_id);
-    const errDotHtml = hasErr ? ` <span class="err-dot${isAckd ? ' ackd' : ''}">●</span>` : '';
+    const errDotHtml = hasErr ? html` <span class="err-dot${isAckd ? ' ackd' : ''}">●</span>` : "";
     const name = s.agent_name ?? s.cwd?.split("/").pop() ?? shortId;
-    const hiddenNote = hiddenByUser ? ' <span class="session-hidden-note">hidden</span>' : (hiddenByAge ? ' <span class="session-hidden-note">aged</span>' : '');
+    const hiddenNote = hiddenByUser ? html` <span class="session-hidden-note">hidden</span>` : (hiddenByAge ? html` <span class="session-hidden-note">aged</span>` : "");
     const relTime = fmtRel(s.last_ts);
 
     if (STATE.view === "swimlane" || STATE.view === "race") {
@@ -673,7 +672,7 @@ function renderSessions() {
 
     const info = document.createElement("div");
     info.className = "info";
-    info.innerHTML = `<div class="name">${escapeHtml(name)}${errDotHtml}${hiddenNote}</div><div class="uuid">${shortId}${s.model ? " · " + s.model : ""}</div><div class="meta">${s.pool} · ${s.event_count} events · ${relTime}</div>${costStr ? `<div class="cost">${costStr}</div>` : ""}`;
+    mount(info, html`<div class="name">${name}${errDotHtml}${hiddenNote}</div><div class="uuid">${shortId}${s.model ? " · " + s.model : ""}</div><div class="meta">${s.pool} · ${s.event_count} events · ${relTime}</div>${costStr ? html`<div class="cost">${costStr}</div>` : ""}`);
 
     if (STATE.view === "single") {
       el.addEventListener("click", () => selectSession(s.session_id));
@@ -837,7 +836,7 @@ function renderAllEvents() {
   eventView.innerHTML = "";
   const evts = getFilteredEvents();
   if (!evts.length) {
-    eventView.innerHTML = '<div class="empty-state" style="font-size:12px">no matching events</div>';
+    mount(eventView, html`<div class="empty-state" style="font-size:12px">no matching events</div>`);
     return;
   }
   for (let i = 0; i < evts.length; i++) {
@@ -881,7 +880,7 @@ function buildEventRow(evt, idx, isLive = false) {
   const row = document.createElement("div");
   row.className = "evt-row" + (idx === STATE.focusedIdx ? " focused" : "");
   row.dataset.idx = idx;
-  row.innerHTML = `<span class="evt-ts">${fmtTs(evt.ts)}</span><span class="evt-type"><span class="pill ${evt.type}">${evt.type.replace(/_/g," ")}</span>${toolNamePillHTML(evt)}</span><span class="evt-summary ${summaryClass(evt)}">${summaryFor(evt)}</span>`;
+  mount(row, html`<span class="evt-ts">${fmtTs(evt.ts)}</span><span class="evt-type"><span class="pill ${evt.type}">${evt.type.replace(/_/g," ")}</span>${toolNamePillHTML(evt)}</span><span class="evt-summary ${summaryClass(evt)}">${summaryFor(evt)}</span>`);
 
   if (isLive && typeof window.__pulseColorFor === "function") {
     row.style.setProperty("--pulse-color", window.__pulseColorFor(evt.type));
@@ -892,7 +891,7 @@ function buildEventRow(evt, idx, isLive = false) {
   const detail = document.createElement("div");
   detail.className = "evt-detail";
   detail.dataset.eventId = evt.event_id;
-  detail.innerHTML = renderDetailHTML(evt);
+  mount(detail, renderDetailHTML(evt));
 
   row.addEventListener("click", () => {
     detail.classList.toggle("open");
@@ -1250,7 +1249,6 @@ function fmtBytes(n) {
 }
 function trunc(s, n) { if (!s) return ""; s = String(s); return s.length > n ? s.slice(0,n) + "…" : s; }
 function shortId(id) { return id?.slice(0,8) ?? "?"; }
-function escapeHtml(s) { return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
 function hashString(s) {
   let h = 2166136261;
   for (let i = 0; i < String(s).length; i++) {
@@ -1270,11 +1268,11 @@ function toolNameColors(name) {
   };
 }
 function toolNamePillHTML(evt) {
-  if (evt.type !== "tool_call" && evt.type !== "tool_result") return "";
+  if (evt.type !== "tool_call" && evt.type !== "tool_result") return html``;
   const name = evt.payload?.tool_name;
-  if (!name) return "";
+  if (!name) return html``;
   const c = toolNameColors(name);
-  return `<span class="tool-name-pill" title="${escapeHtml(name)}" style="--tool-bg:${c.bg};--tool-border:${c.border};--tool-fg:${c.fg}">${escapeHtml(trunc(name, 36))}</span>`;
+  return html`<span class="tool-name-pill" title="${name}" style="--tool-bg:${c.bg};--tool-border:${c.border};--tool-fg:${c.fg}">${trunc(name, 36)}</span>`;
 }
 function parseDuration(str) {
   const m = str.match(/^(\d+)([mh])$/);
@@ -1291,7 +1289,7 @@ function parseDuration(str) {
 Object.assign(window.OBS, {
   getState: () => STATE, summaryFor, summaryClass, renderDetailHTML,
   fmtTs, trunc, shortId, fetchSessionEvents, renderSessions, apiUrl, authHeaders,
-  fmtRel, fmtTokens, escapeHtml, toolNamePillHTML, saveURLState, updateBreadcrumb,
+  fmtRel, fmtTokens, toolNamePillHTML, saveURLState, updateBreadcrumb,
   getContextWindow, computeAgentInfo, fmtDuration,
 });
 

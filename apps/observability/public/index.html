@@ -444,18 +444,18 @@
   <div id="header-center">
     <span id="header-breadcrumb">pool=…</span>
     <div class="view-toggle">
-      <button id="btn-single" class="active" onclick="setView('single')">Single</button>
-      <button id="btn-swimlane" onclick="setView('swimlane')">Swimlane</button>
-      <button id="btn-race" onclick="setView('race')">Race</button>
-      <button id="btn-projects" onclick="setView('projects')">Projects</button>
+      <button id="btn-single" class="active" data-act="setView" data-arg="single">Single</button>
+      <button id="btn-swimlane" data-act="setView" data-arg="swimlane">Swimlane</button>
+      <button id="btn-race" data-act="setView" data-arg="race">Race</button>
+      <button id="btn-projects" data-act="setView" data-arg="projects">Projects</button>
     </div>
   </div>
   <div id="header-right">
     <div class="view-toggle" id="mode-toggle" title="Form: spacious, dashboard-feel. Function: dense, TUI-feel.">
-      <button id="btn-form" class="active" onclick="setMode('form')">Form</button>
-      <button id="btn-function" onclick="setMode('function')">Function</button>
+      <button id="btn-form" class="active" data-act="setMode" data-arg="form">Form</button>
+      <button id="btn-function" data-act="setMode" data-arg="function">Function</button>
     </div>
-    <button id="btn-help" title="Keyboard shortcuts" onclick="toggleHelp()">?</button>
+    <button id="btn-help" title="Keyboard shortcuts" data-act="toggleHelp">?</button>
     <div id="live-indicator">
       <span id="live-dot" class="red"></span>
       <span id="live-label">off</span>
@@ -466,7 +466,7 @@
 <main>
   <aside>
     <div class="sidebar-toggle-wrap">
-      <button id="sidebar-toggle" class="btn-sm" onclick="toggleSidebar()" title="Collapse sidebar (more room for the main view)">«</button>
+      <button id="sidebar-toggle" class="btn-sm" data-act="toggleSidebar" title="Collapse sidebar (more room for the main view)">«</button>
     </div>
     <div class="sidebar-filters">
       <label for="session-search">🔍 search</label>
@@ -527,7 +527,7 @@
     <div id="event-view">
       <div class="empty-state"><span class="icon">◈</span>Select a session from the sidebar</div>
     </div>
-    <div class="pause-toast" id="pause-toast-single" onclick="resumeSingleScroll()">↓ paused — click to resume live</div>
+    <div class="pause-toast" id="pause-toast-single" data-act="resumeSingleScroll">↓ paused — click to resume live</div>
   </section>
 
   <div id="swimlane-container">
@@ -582,7 +582,7 @@
 </main>
 
 <!-- Help overlay -->
-<div id="help-overlay" onclick="if(event.target===this) toggleHelp()">
+<div id="help-overlay" data-act="closeHelpOnBackdrop">
   <div id="help-box">
     <h2>⌨ Keyboard shortcuts</h2>
     <div class="kb-row"><span class="kb-key">j / ↓</span><span class="kb-desc">Next event</span></div>
@@ -593,10 +593,11 @@
     <div class="kb-row"><span class="kb-key">G</span><span class="kb-desc">Jump to bottom</span></div>
     <div class="kb-row"><span class="kb-key">?</span><span class="kb-desc">Toggle this help</span></div>
     <div class="kb-row"><span class="kb-key">/</span><span class="kb-desc">Focus search</span></div>
-    <div class="kb-close"><button class="btn-sm" onclick="toggleHelp()">Close</button></div>
+    <div class="kb-close"><button class="btn-sm" data-act="toggleHelp">Close</button></div>
   </div>
 </div>
 
+<script src="dom.js"></script>
 <script src="app.js"></script>
 <script src="swimlane.js"></script>
 <script src="race.js"></script>

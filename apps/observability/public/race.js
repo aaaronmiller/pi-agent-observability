@@ -10,8 +10,10 @@ const O = window.OBS;
 const {
   summaryFor, summaryClass, renderDetailHTML, fmtTs, trunc, shortId,
   fetchSessionEvents, renderSessions, apiUrl, authHeaders, fmtRel, fmtTokens,
-  saveURLState, escapeHtml, toolNamePillHTML
+  saveURLState, toolNamePillHTML
 } = O;
+
+const { html, mount, joinSafe } = window.OBSDOM;
 
 const TRACKS = new Map();
 let autoAddRaceTracks = true;
@@ -199,23 +201,23 @@ function renderTrack(sid) {
   const name = sess?.agent_name ?? sess?.cwd?.split("/").pop() ?? shortId(sid);
   const groups = buildTurnGroups(track.events);
   const latest = track.events[track.events.length - 1];
-  const model = sess?.model ? ` · ${escapeHtml(sess.model)}` : "";
+  const model = sess?.model ? ` · ${sess.model}` : "";
 
   track.el.innerHTML = "";
 
   const agent = document.createElement("div");
   agent.className = "race-agent-card";
-  agent.innerHTML = `
-    <div class="race-agent-name" title="${escapeHtml(sid)}">${escapeHtml(name)}</div>
-    <div class="race-agent-meta"><code>${escapeHtml(shortId(sid))}</code>${model}</div>
+  mount(agent, html`
+    <div class="race-agent-name" title="${sid}">${name}</div>
+    <div class="race-agent-meta"><code>${shortId(sid)}</code>${model}</div>
     <div class="race-agent-meta">${track.events.length} events${latest ? ` · ${fmtRel(latest.ts)}` : ""}</div>
-    ${track.costStr ? `<div class="race-agent-cost">${escapeHtml(track.costStr)}</div>` : ""}
-  `;
+    ${track.costStr ? html`<div class="race-agent-cost">${track.costStr}</div>` : ""}
+  `);
 
   const turns = document.createElement("div");
   turns.className = "race-turns";
   if (!groups.length) {
-    turns.innerHTML = '<div class="race-empty-track">loading events…</div>';
+    mount(turns, html`<div class="race-empty-track">loading events…</div>`);
   } else {
     let activeIdx = track.activeGroupKey ? groups.findIndex(g => g.key === track.activeGroupKey) : -1;
     if (activeIdx < 0) activeIdx = groups.length - 1;
@@ -238,13 +240,13 @@ function buildTurnGroup(track, group, active) {
   if (!active) {
     const last = group.events[group.events.length - 1];
     wrap.title = `${label} · ${group.events.length} events${prompt ? ` · ${prompt}` : ""}`;
-    wrap.innerHTML = `
+    mount(wrap, html`
       <div class="race-turn-collapsed">
-        <span class="race-turn-label">${escapeHtml(label)}</span>
+        <span class="race-turn-label">${label}</span>
         <span class="race-turn-collapsed-count">${group.events.length} events</span>
-        <span class="race-turn-collapsed-prompt">${escapeHtml(prompt)}</span>
+        <span class="race-turn-collapsed-prompt">${prompt}</span>
       </div>
-    `;
+    `);
     wrap.addEventListener("click", () => {
       track.activeGroupKey = group.key;
       renderTrack(group.sid);
@@ -255,7 +257,7 @@ function buildTurnGroup(track, group, active) {
 
   const head = document.createElement("div");
   head.className = "race-turn-head";
-  head.innerHTML = `<span class="race-turn-label">${escapeHtml(label)}</span><span class="race-turn-prompt" title="${escapeHtml(prompt)}">${escapeHtml(prompt)}</span>`;
+  mount(head, html`<span class="race-turn-label">${label}</span><span class="race-turn-prompt" title="${prompt}">${prompt}</span>`);
 
   const events = document.createElement("div");
   events.className = "race-events";
@@ -270,11 +272,11 @@ function buildRaceEvent(track, evt) {
   const node = document.createElement("div");
   node.className = `race-event ${evt.type}`;
   node.title = summaryFor(evt);
-  node.innerHTML = `
+  mount(node, html`
     <div class="race-event-top"><span class="pill ${evt.type}">${evt.type.replace(/_/g," ")}</span>${toolNamePillHTML(evt)}</div>
-    <div class="race-event-summary ${summaryClass(evt)}">${escapeHtml(summaryFor(evt))}</div>
+    <div class="race-event-summary ${summaryClass(evt)}">${summaryFor(evt)}</div>
     <div class="race-event-time">${fmtTs(evt.ts)} · #${evt.seq}</div>
-  `;
+  `);
   node.addEventListener("click", () => openInspector(track, evt));
   return node;
 }
@@ -345,16 +347,16 @@ function openInspector(track, evt) {
   const sess = track.session || STATE.sessions.find(s => s.session_id === evt.session_id);
   const name = sess?.agent_name ?? sess?.cwd?.split("/").pop() ?? shortId(evt.session_id);
   inspectorTitle.textContent = evt.type.replace(/_/g, " ");
-  inspectorBody.innerHTML = `
+  mount(inspectorBody, html`
     <div class="race-inspector-meta">
-      <span>agent</span><span title="${escapeHtml(evt.session_id)}">${escapeHtml(name)} · ${escapeHtml(shortId(evt.session_id))}</span>
-      <span>time</span><span>${escapeHtml(fmtTs(evt.ts))}</span>
+      <span>agent</span><span title="${evt.session_id}">${name} · ${shortId(evt.session_id)}</span>
+      <span>time</span><span>${fmtTs(evt.ts)}</span>
       <span>seq</span><span>${evt.seq}</span>
       <span>type</span><span><span class="pill ${evt.type}">${evt.type.replace(/_/g," ")}</span>${toolNamePillHTML(evt)}</span>
     </div>
-    <div class="race-inspector-summary">${escapeHtml(summaryFor(evt))}</div>
-    <div class="race-inspector-detail"><pre>${escapeHtml(JSON.stringify(evt.payload, null, 2))}</pre></div>
-  `;
+    <div class="race-inspector-summary">${summaryFor(evt)}</div>
+    <div class="race-inspector-detail"><pre>${JSON.stringify(evt.payload, null, 2)}</pre></div>
+  `);
   inspector.classList.add("open");
   raceContainer?.classList.add("inspecting");
   inspector.setAttribute("aria-hidden", "false");

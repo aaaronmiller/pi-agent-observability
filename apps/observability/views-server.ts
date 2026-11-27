@@ -14,6 +14,15 @@ const MIME: Record<string, string> = {
 };
 const PUBLIC = resolve(import.meta.dir, "public");
 // Host and Origin go through as the browser sent them, so the events part judges the same pair the views part did.
+/** Sent on every response: no inline script anywhere, no content-type guessing. */
+export const SECURITY_HEADERS: Record<string, string> = {
+  "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  "x-content-type-options": "nosniff",
+};
+function secure(r: Response): Response {
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) r.headers.set(k, v);
+  return r;
+}
 const PASS_HEADERS = ["authorization", "cookie", "content-type", "accept", "last-event-id", "origin", "host"];
 
 function staticFile(pathname: string): Response {
@@ -32,7 +41,9 @@ export function createViewsServer(o: { eventsUrl: string; loopbackOnly?: boolean
   const loopbackOnly = o.loopbackOnly ?? true;
   const events = o.eventsUrl.replace(/\/+$/, "");
   return {
-    async fetch(req: Request): Promise<Response> {
+    async fetch(req: Request): Promise<Response> { return secure(await handle(req)); },
+  };
+  async function handle(req: Request): Promise<Response> {
       const url = new URL(req.url);
       const refuse = (why: string) => new Response(JSON.stringify({ error: why }), { status: 403, headers: { "content-type": "application/json" } });
       if (!hostAllowed(req, loopbackOnly)) return refuse("host not allowed");
@@ -52,8 +63,7 @@ export function createViewsServer(o: { eventsUrl: string; loopbackOnly?: boolean
       } catch {
         return new Response(JSON.stringify({ state: "unavailable", reason: "the events part cannot be reached" }), { status: 503, headers: { "content-type": "application/json" } });
       }
-    },
-  };
+  }
 }
 
 if (import.meta.main) {

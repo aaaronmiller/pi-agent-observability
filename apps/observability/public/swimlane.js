@@ -8,6 +8,8 @@ const STATE = window.__OBS_STATE;
 const O = window.OBS;
 const { summaryFor, summaryClass, renderDetailHTML, fmtTs, trunc, shortId, fetchSessionEvents, renderSessions, apiUrl, authHeaders, fmtRel, fmtTokens, saveURLState, getContextWindow, toolNamePillHTML } = O;
 
+const { html, mount, joinSafe } = window.OBSDOM;
+
 const LANES = new Map();
 let autoAddLanes = true;
 let swimlaneSSEResynced = false;
@@ -129,14 +131,14 @@ function createLane(sid) {
   const header = document.createElement("div");
   header.className = "lane-header";
   const costStr = (STATE.sessionStats[sid]?.total_cost !== undefined) ? `$${STATE.sessionStats[sid].total_cost.toFixed(4)}` : "";
-  header.innerHTML = `
+  mount(header, html`
     <span class="lane-dot off" id="lane-dot-${sid}"></span>
-    <span class="lane-name" title="${escapeHtml(name)}">${escapeHtml(name)}</span>
+    <span class="lane-name" title="${name}">${name}</span>
     <span class="lane-model">${sess?.model ?? ""}</span>
     <span class="lane-cost" id="lane-cost-${sid}">${costStr}</span>
     <span id="lane-age-${sid}" style="color:var(--muted);font-size:8px;margin-left:auto;"></span>
-    <button class="lane-close" title="Close lane" onclick="event.stopPropagation();window.__swimlaneToggle('${sid}')">×</button>
-  `;
+    <button class="lane-close" title="Close lane" data-lane-close="${sid}">×</button>
+  `);
 
   // Compressed metrics line under the main header: events · in · out · ctx %
   const header2 = document.createElement("div");
@@ -268,7 +270,7 @@ function appendLaneDOM(sid, evt, isLive = false) {
 
   const row = document.createElement("div");
   row.className = "lane-evt";
-  row.innerHTML = `<span class="lane-evt-ts">${fmtTs(evt.ts)}</span><span class="lane-evt-type"><span class="pill ${evt.type}">${evt.type.replace(/_/g," ")}</span>${toolNamePillHTML(evt)}</span><span class="lane-evt-summary ${summaryClass(evt)}">${summaryFor(evt)}</span>`;
+  mount(row, html`<span class="lane-evt-ts">${fmtTs(evt.ts)}</span><span class="lane-evt-type"><span class="pill ${evt.type}">${evt.type.replace(/_/g," ")}</span>${toolNamePillHTML(evt)}</span><span class="lane-evt-summary ${summaryClass(evt)}">${summaryFor(evt)}</span>`);
 
   if (isLive) {
     row.style.setProperty("--pulse-color", pulseColorFor(evt.type));
@@ -279,8 +281,8 @@ function appendLaneDOM(sid, evt, isLive = false) {
 
   const detail = document.createElement("div");
   detail.className = "lane-evt-detail";
-  const cBtn = `<button class="copy-btn" onclick="event.stopPropagation();OBS.copyEvent('${evt.event_id}')">📋</button>`;
-  detail.innerHTML = `${cBtn}<pre>${escapeHtml(JSON.stringify(evt.payload, null, 2))}</pre>`;
+  const cBtn = html`<button class="copy-btn" data-copy-event="${evt.event_id}">📋</button>`;
+  mount(detail, html`${cBtn}<pre>${JSON.stringify(evt.payload, null, 2)}</pre>`);
 
   row.addEventListener("click", () => detail.classList.toggle("open"));
 
@@ -362,13 +364,13 @@ function updateLaneRow2(sid) {
   const ctxPctUsed = ctxTotal ? Math.round((ctxUsed / ctxTotal) * 100) : 0;
   const ctxPctRemaining = 100 - ctxPctUsed;
   const barColor = ctxPctUsed > 90 ? "var(--red)" : ctxPctUsed > 70 ? "var(--orange)" : "var(--green)";
-  row2.innerHTML = `
+  mount(row2, html`
     <span>${events.length} ev</span><span class="sep">·</span>
     <span>in ${fmtTokens(inTok)}</span><span class="sep">·</span>
     <span>out ${fmtTokens(outTok)}</span><span class="sep">·</span>
     <span title="context: ${ctxUsed.toLocaleString()} / ${ctxTotal.toLocaleString()}">ctx ${ctxPctRemaining}%</span>
     <span class="ctx-bar"><span class="ctx-bar-fill" style="width:${ctxPctUsed}%;background:${barColor};display:block"></span></span>
-  `;
+  `);
 }
 
 function updateLaneAge(sid) {
@@ -389,6 +391,5 @@ setInterval(() => { for (const sid of LANES.keys()) updateLaneAge(sid); }, 2000)
 
 // ─── Helpers (mirrored from app.js since we're in an IIFE) ──────────────────
 
-function escapeHtml(s) { return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
 
 })();

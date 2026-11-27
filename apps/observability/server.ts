@@ -134,14 +134,14 @@ setInterval(() => {
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-content-type-options": "nosniff" },
   });
 }
 
 function textResponse(body: string, status: number, contentType: string): Response {
   return new Response(body, {
     status,
-    headers: { "content-type": contentType },
+    headers: { "content-type": contentType, "x-content-type-options": "nosniff" },
   });
 }
 
@@ -535,7 +535,11 @@ async function handle(req: Request): Promise<Response> {
 Bun.serve({
   port: PORT,
   hostname: HOST,
-  fetch: handle,
+  fetch: async (req) => {
+    const r = await handle(req);
+    try { r.headers.set("x-content-type-options", "nosniff"); } catch { /* a response whose headers are fixed already carries its own */ }
+    return r;
+  },
 });
 
 console.log(`  Listening on http://${HOST}:${PORT}`);

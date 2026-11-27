@@ -2,6 +2,7 @@
 // snapshot that scripts/projects-scan.ts posted: one row per project with phase,
 // open tasks, last commit, git health, last session and catalog readiness.
 (function () {
+  const { html, mount } = window.OBSDOM;
   const { apiUrl, authHeaders } = window.OBS; // app.js is an IIFE; it shares helpers here
   const container = document.getElementById("projects-container");
   const body = document.getElementById("projects-body");
@@ -13,7 +14,6 @@
   let loadedAt = 0;
 
   const HEALTH_ORDER = ["diverged", "behind", "dirty", "ahead", "no-upstream", "not-git", "missing", "clean"];
-  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const age = (d) => (d == null ? "" : d === 0 ? "today" : d === 1 ? "1 day" : `${d} days`);
 
   function healthText(h) {
@@ -51,16 +51,16 @@
       th.classList.toggle("sorted", th.dataset.sort === sortKey);
       th.dataset.dir = th.dataset.sort === sortKey ? (sortDir > 0 ? "asc" : "desc") : "";
     }
-    body.innerHTML = shown.map((r) => `
+    mount(body, html`${shown.map((r) => html`
       <tr>
-        <td class="pj-name" title="${esc(r.root ?? "")}">${esc(r.name)}${r.dossier ? `<span class="pj-dossier">${esc(r.dossier)}</span>` : ""}</td>
-        <td>${esc(r.phase ?? "")}</td>
-        <td class="pj-num" title="dossier tasks + open master tasks">${r.openTasks.dossier + r.openTasks.master || ""}${r.openTasks.master ? `<span class="pj-sub">${r.openTasks.master} master</span>` : ""}</td>
-        <td>${r.lastCommit ? `${age(r.lastCommit.ageDays)}<span class="pj-sub">${esc(r.lastCommit.sha)}</span>` : ""}</td>
-        <td><span class="pj-health pj-${esc(r.health.state)}" title="${esc(r.health.against ? "against " + r.health.against : "")}">${esc(healthText(r.health))}</span></td>
+        <td class="pj-name" title="${r.root ?? ""}">${r.name}${r.dossier ? html`<span class="pj-dossier">${r.dossier}</span>` : ""}</td>
+        <td>${r.phase ?? ""}</td>
+        <td class="pj-num" title="dossier tasks + open master tasks">${r.openTasks.dossier + r.openTasks.master || ""}${r.openTasks.master ? html`<span class="pj-sub">${r.openTasks.master} master</span>` : ""}</td>
+        <td>${r.lastCommit ? html`${age(r.lastCommit.ageDays)}<span class="pj-sub">${r.lastCommit.sha}</span>` : ""}</td>
+        <td><span class="pj-health pj-${r.health.state}" title="${r.health.against ? "against " + r.health.against : ""}">${healthText(r.health)}</span></td>
         <td>${r.lastSession ? age(r.lastSession.ageDays) : ""}</td>
-        <td>${esc(r.catalog?.readiness ?? "")}</td>
-      </tr>`).join("");
+        <td>${r.catalog?.readiness ?? ""}</td>
+      </tr>`)}`, "tbody");
     const counts = {};
     for (const r of rows) counts[r.health.state] = (counts[r.health.state] ?? 0) + 1;
     const summary = HEALTH_ORDER.filter((s) => counts[s]).map((s) => `${counts[s]} ${s}`).join(" · ");
