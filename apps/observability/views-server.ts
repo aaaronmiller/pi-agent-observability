@@ -6,13 +6,15 @@
  * Run: OBS_EVENTS_URL=http://127.0.0.1:43190 OBS_VIEWS_PORT=43191 bun run apps/observability/views-server.ts
  */
 import { join, resolve, sep } from "node:path";
+import { hostAllowed, originAllowed } from "./access.js";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon",
 };
 const PUBLIC = resolve(import.meta.dir, "public");
-const PASS_HEADERS = ["authorization", "cookie", "content-type", "accept", "last-event-id"];
+// Host and Origin go through as the browser sent them, so the events part judges the same pair the views part did.
+const PASS_HEADERS = ["authorization", "cookie", "content-type", "accept", "last-event-id", "origin", "host"];
 
 function staticFile(pathname: string): Response {
   let rel: string;
@@ -26,11 +28,15 @@ function staticFile(pathname: string): Response {
   return new Response("not found", { status: 404 });
 }
 
-export function createViewsServer(o: { eventsUrl: string }) {
+export function createViewsServer(o: { eventsUrl: string; loopbackOnly?: boolean }) {
+  const loopbackOnly = o.loopbackOnly ?? true;
   const events = o.eventsUrl.replace(/\/+$/, "");
   return {
     async fetch(req: Request): Promise<Response> {
       const url = new URL(req.url);
+      const refuse = (why: string) => new Response(JSON.stringify({ error: why }), { status: 403, headers: { "content-type": "application/json" } });
+      if (!hostAllowed(req, loopbackOnly)) return refuse("host not allowed");
+      if (!originAllowed(req)) return refuse("cross-origin requests are refused");
       if (req.method === "GET" && (url.pathname === "/" || /\.[a-z]+$/.test(url.pathname))) {
         const f = staticFile(url.pathname);
         if (f.status === 200 && !(await Bun.file(join(PUBLIC, url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname))).exists())) return new Response("not found", { status: 404 });
@@ -54,6 +60,6 @@ if (import.meta.main) {
   const port = parseInt(process.env.OBS_VIEWS_PORT ?? "43191", 10);
   const host = process.env.OBS_VIEWS_HOST ?? "127.0.0.1";
   const events = process.env.OBS_EVENTS_URL ?? "http://127.0.0.1:43190";
-  Bun.serve({ port, hostname: host, fetch: createViewsServer({ eventsUrl: events }).fetch, idleTimeout: 0 });
+  Bun.serve({ port, hostname: host, fetch: createViewsServer({ eventsUrl: events, loopbackOnly: ["127.0.0.1", "::1", "localhost"].includes(host) }).fetch, idleTimeout: 0 });
   console.log(`  views part on http://${host}:${port}/  (events part at ${events})`);
 }

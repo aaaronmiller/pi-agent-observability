@@ -51,10 +51,10 @@ test("with the views part stopped, events posted to the events part are stored, 
 
 test("with the events part stopped the views part says so and does not answer from nothing", async () => {
   const views = createViews("http://127.0.0.1:1");
-  const r = await views.fetch(new Request("http://127.0.0.1/sessions", { headers: auth }));
+  const r = await views.fetch(new Request("http://127.0.0.1/sessions", { headers: { ...auth, host: "127.0.0.1" } }));
   expect(r.status).toBe(503);
   expect(await r.json()).toMatchObject({ state: "unavailable" });
-  expect((await views.fetch(new Request("http://127.0.0.1/"))).status).toBe(200); // the screen itself still loads
+  expect((await views.fetch(new Request("http://127.0.0.1/", { headers: { host: "127.0.0.1" } }))).status).toBe(200); // the screen itself still loads
 });
 
 import { createViewsServer } from "../apps/observability/views-server";

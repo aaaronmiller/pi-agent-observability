@@ -20,6 +20,26 @@ export function checkBind(address: string, token: string | null | undefined, opt
   return { ok: true };
 }
 
+/** Same-origin only: an Origin header, when present, names the same host and port as Host. */
+export function originAllowed(req: Request): boolean {
+  const origin = req.headers.get("origin");
+  const m = req.method.toUpperCase();
+  if (!origin) {
+    // A write that relies on the session cookie alone and names no origin could be a forged one: refused.
+    // A write that carries its own bearer header cannot be forged by a page, so it is served.
+    if (m === "GET" || m === "HEAD" || m === "OPTIONS") return true;
+    const cookieOnly = /(?:^|;\s*)obs_session=/.test(req.headers.get("cookie") ?? "") && !/^Bearer /.test(req.headers.get("authorization") ?? "");
+    return !cookieOnly;
+  }
+  try { return new URL(origin).host === (req.headers.get("host") ?? ""); } catch { return false; }
+}
+
+/** When bound to loopback, the Host header must be a loopback name (a rebinding name is refused). */
+export function hostAllowed(req: Request, loopbackOnly: boolean): boolean {
+  if (!loopbackOnly) return true;
+  return LOOPBACK_HOSTS.has((req.headers.get("host") ?? "").replace(/:\d+$/, ""));
+}
+
 const safeEqual = (a: string, b: string) => {
   const x = Buffer.from(a), y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
@@ -57,15 +77,8 @@ export function createAccess(o: { token: string | null; loopbackOnly?: boolean; 
       sessions.add(sid);
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json", "set-cookie": `obs_session=${sid}; HttpOnly; SameSite=Strict; Path=/` } });
     },
-    originOk(req: Request): boolean {
-      const origin = req.headers.get("origin");
-      if (!origin) return true;
-      try { return new URL(origin).host === (req.headers.get("host") ?? ""); } catch { return false; }
-    },
-    hostOk(req: Request): boolean {
-      if (!o.loopbackOnly) return true;
-      return LOOPBACK_HOSTS.has((req.headers.get("host") ?? "").replace(/:\d+$/, ""));
-    },
+    originOk(req: Request): boolean { return originAllowed(req); },
+    hostOk(req: Request): boolean { return hostAllowed(req, !!o.loopbackOnly); },
     /** A preflight is answered with no allowed origin: only same-origin requests are served. */
     preflight(): Response { return new Response(null, { status: 204 }); },
     banner(i: { host: string; port: number; storePath: string }): string {
