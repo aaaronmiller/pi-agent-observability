@@ -58,7 +58,7 @@ const eventStore = openEventStore(process.env.OBS_EVENT_STORE ?? settingValue<st
 new WatchdogRunner(eventStore, allRules(settingValue<number>(settingsResult.settings, "alert_time"), settingValue<any[]>(settingsResult.settings, "source_list"), { toolFailureRepeat: settingValue<any>(settingsResult.settings, "tool_failure_repeat"), providerErrorBurst: settingValue<any>(settingsResult.settings, "provider_error_burst"), contextSharePercent: settingValue<number>(settingsResult.settings, "context_share_no_compaction") })).start();
 setInterval(() => { void deliverAlerts(eventStore, settingValue<string | null>(settingsResult.settings, "living_documents_intake_address")).catch(() => {}); }, 30_000).unref?.();
 
-const readService = createReadService({ store: () => eventStore, staleSeconds: staleSecondsFrom(settingValue<any[]>(settingsResult.settings, "source_list")), token: AUTH_TOKEN, retention: { value: settingValue(settingsResult.settings, "retention"), standing: settingsResult.settings.retention.standing } });
+const readService = createReadService({ store: () => eventStore, staleSeconds: staleSecondsFrom(settingValue<any[]>(settingsResult.settings, "source_list")), token: AUTH_TOKEN, expectedPairs: settingValue<any>(settingsResult.settings, "expected_pairs"), retention: { value: settingValue(settingsResult.settings, "retention"), standing: settingsResult.settings.retention.standing } });
 
 const db: Database = createDb(DB_PATH);
 const q = prepare(db);

@@ -1,6 +1,7 @@
 /** The answers of the read interface (contracts/read-interface.md): every value is a Reading. */
 import type { EventStore, StoredEvent } from "../db.js";
 import { gapsOf } from "../watchdog/gaps.js";
+import { coverageEntries } from "../watchdog/coverage.js";
 import { applyStaleness, makeReading, type Reading } from "../../../shared/reading.js";
 
 export type Ctx = {
@@ -8,6 +9,8 @@ export type Ctx = {
   /** Seconds after which a reading from this source is stale: twice its reporting interval, else five minutes. */
   staleSeconds: (source: string) => number;
   retention?: { value: unknown; standing: string };
+  /** The `expected_pairs` setting: null means every pair that has sent an event (provisional, H-20). */
+  expectedPairs?: [string, string][] | null;
 };
 
 const rd = (e: StoredEvent, subject: string, measure: string, value: any, ctx: Ctx): Reading =>
@@ -53,9 +56,8 @@ export function alertsAnswer(store: EventStore) {
 }
 
 export function coverageAnswer(store: EventStore, ctx: Ctx) {
-  const rows = store.db.query("SELECT machine_id, harness, MAX(received_at) AS last_arrival_at FROM events WHERE harness IS NOT NULL GROUP BY machine_id, harness ORDER BY machine_id, harness").all() as any[];
   return {
-    entries: rows.map((r) => ({ machine_id: r.machine_id, harness: r.harness, expected: true, last_arrival_at: r.last_arrival_at, arrival_state: "arriving" })),
+    entries: coverageEntries(store, ctx.nowMs, ctx.staleSeconds(""), ctx.expectedPairs ?? null),
     refusals: store.refusals(),
     invalid_sources: invalidSources(store),
     unavailable_sources: unavailableSources(store),

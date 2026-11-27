@@ -16,6 +16,7 @@ export type ReadServiceOptions = {
   now?: () => number;
   staleSeconds?: (source: string) => number;
   retention?: Ctx["retention"];
+  expectedPairs?: Ctx["expectedPairs"];
 };
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -45,7 +46,7 @@ export function createReadService(o: ReadServiceOptions) {
       try { store = o.store(); } catch (e) {
         return json({ ...base, state: "unavailable", reason: `store could not be read: ${(e as Error).message.slice(0, 120)}`, readings: [] });
       }
-      const ctx: Ctx = { nowMs: now(), staleSeconds: o.staleSeconds ?? (() => 300), retention: o.retention };
+      const ctx: Ctx = { nowMs: now(), staleSeconds: o.staleSeconds ?? (() => 300), retention: o.retention, expectedPairs: o.expectedPairs };
       try {
         const s = url.searchParams.get("session") ?? "";
         switch (q) {
