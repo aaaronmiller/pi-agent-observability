@@ -15,6 +15,7 @@ import { fromDurableEnvelope, isDurableEnvelope } from "./envelope.js";
 import { openEventStore } from "./db.js";
 import { ingestBatch } from "./intake.js";
 import { loadSettings, settingValue } from "./settings.js";
+import { healthAnswer } from "./versions.js";
 import { sessionStatsReadings } from "./read-interface/stats-readings.js";
 import { createReadService } from "./read-interface/service.js";
 import { staleSecondsFrom } from "./read-interface/answers.js";
@@ -59,7 +60,7 @@ const eventStore = openEventStore(process.env.OBS_EVENT_STORE ?? settingValue<st
 new WatchdogRunner(eventStore, allRules(settingValue<number>(settingsResult.settings, "alert_time"), settingValue<any[]>(settingsResult.settings, "source_list"), { toolFailureRepeat: settingValue<any>(settingsResult.settings, "tool_failure_repeat"), providerErrorBurst: settingValue<any>(settingsResult.settings, "provider_error_burst"), contextSharePercent: settingValue<number>(settingsResult.settings, "context_share_no_compaction") })).start();
 setInterval(() => { void deliverAlerts(eventStore, settingValue<string | null>(settingsResult.settings, "living_documents_intake_address")).catch(() => {}); }, 30_000).unref?.();
 
-const readService = createReadService({ store: () => eventStore, staleSeconds: staleSecondsFrom(settingValue<any[]>(settingsResult.settings, "source_list")), token: AUTH_TOKEN, expectedPairs: settingValue<any>(settingsResult.settings, "expected_pairs"), retention: { value: settingValue(settingsResult.settings, "retention"), standing: settingsResult.settings.retention.standing } });
+const readService = createReadService({ partsRoot: process.env.OBS_PARTS_ROOT || null, eventsVersionFile: path.join(import.meta.dir, "VERSION"), store: () => eventStore, staleSeconds: staleSecondsFrom(settingValue<any[]>(settingsResult.settings, "source_list")), token: AUTH_TOKEN, expectedPairs: settingValue<any>(settingsResult.settings, "expected_pairs"), retention: { value: settingValue(settingsResult.settings, "retention"), standing: settingsResult.settings.retention.standing } });
 
 const db: Database = createDb(DB_PATH);
 const q = prepare(db);
@@ -257,11 +258,10 @@ async function handle(req: Request): Promise<Response> {
     try {
       const totals = q.countTotals.get() as any;
       return jsonResponse({
-        ok: true,
         version: VERSION,
-        uptime_s: Math.round((Date.now() - startTime) / 1000),
-        events_total: totals.events_total ?? 0,
-        sessions_total: totals.sessions_total ?? 0,
+        ...healthAnswer({ root: process.env.OBS_PARTS_ROOT || null, eventsFile: path.join(import.meta.dir, "VERSION") }, {
+          uptime_s: Math.round((Date.now() - startTime) / 1000), events_total: totals.events_total ?? 0, sessions_total: totals.sessions_total ?? 0,
+        }),
       });
     } catch (err: any) {
       return jsonResponse({ ok: false, error: err.message }, 500);

@@ -5,6 +5,7 @@
  */
 import { timingSafeEqual } from "node:crypto";
 import type { EventStore } from "../db.js";
+import { partVersions } from "../versions.js";
 import { toolReport } from "./tool-calls.js";
 import { agentFiguresAnswer, alertsAnswer, callsAnswer, coverageAnswer, outcomesAnswer, sessionAnswer, stalledAnswer, utilizationAnswer, type Ctx } from "./answers.js";
 
@@ -17,6 +18,9 @@ export type ReadServiceOptions = {
   staleSeconds?: (source: string) => number;
   retention?: Ctx["retention"];
   expectedPairs?: Ctx["expectedPairs"];
+  /** Folder holding one folder per part, each with a VERSION file; null until the parts share one repository (T138). */
+  partsRoot?: string | null;
+  eventsVersionFile?: string;
 };
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -40,8 +44,9 @@ export function createReadService(o: ReadServiceOptions) {
       if (!tokenOk(bearer, o.token)) return json({ error: "unauthorized" }, 401);
       if (url.searchParams.has("token")) return json({ error: "a token in the address is refused; use the request header" }, 400);
       const q = url.pathname.replace(/^\/read\//, "");
-      if (!url.pathname.startsWith("/read/") || !["session", "agent-figures", "alerts", "coverage", "calls", "utilization", "outcomes", "stalled", "tool-calls"].includes(q)) return json({ error: "unknown question" }, 404);
+      if (!url.pathname.startsWith("/read/") || !["session", "agent-figures", "alerts", "coverage", "calls", "utilization", "outcomes", "stalled", "tool-calls", "versions"].includes(q)) return json({ error: "unknown question" }, 404);
       const base = { interface_version: READ_INTERFACE_VERSION, question: q, answered_at: new Date(now()).toISOString() };
+      if (q === "versions") return json({ ...base, parts: partVersions({ root: o.partsRoot ?? null, eventsFile: o.eventsVersionFile }) });
       let store: EventStore;
       try { store = o.store(); } catch (e) {
         return json({ ...base, state: "unavailable", reason: `store could not be read: ${(e as Error).message.slice(0, 120)}`, readings: [] });
