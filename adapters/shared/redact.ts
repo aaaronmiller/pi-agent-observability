@@ -9,13 +9,26 @@ export const REDACTED = "[redacted]";
 const KEY_NAMES = /(pass(word|wd)?|secret|api[_-]?key|apikey|auth(orization)?|credential|private[_-]?key|cookie)/i;
 const TOKEN_NAME = /token/i;
 // A count of tokens: plural name, or a count/limit word next to token. Kept only when the value is a number.
-const TOKEN_COUNT_NAME = /(tokens|token[_-]?(count|limit|usage|budget|total|used))$/i;
+const TOKEN_COUNT_NAME = /tokens|token[_-]?(count|limit|usage|budget|total|used)/i;
+// Words that say how a figure stands; a value that is only one of these holds no secret.
+const STATE_WORDS = new Set(["observed", "estimated", "stale", "unavailable", "conflicting"]);
 
 function isSecretKey(k: string, x: unknown): boolean {
+  // Nothing to hide in a null or a missing value (a token that is not there, a figure that is unavailable).
+  if (x === null || x === undefined) return false;
   if (KEY_NAMES.test(k)) return true;
   if (!TOKEN_NAME.test(k)) return false;
-  return !(typeof x === "number" && TOKEN_COUNT_NAME.test(k));
+  if (typeof x === "number" && TOKEN_COUNT_NAME.test(k)) return false;
+  if (typeof x === "string" && /(state|standing)$/i.test(k) && STATE_WORDS.has(x)) return false;
+  return true;
 }
+
+// `name: value`, `name=value` and `"name": "value"` written inside text, for names that hold credentials.
+// `tokens` (a count) is not such a name; a number, a state word, null or a yes/no after it is not a secret.
+const NAMED_SECRET = /(["']?\b[A-Za-z0-9_-]*?(?:pass(?:word|wd)?|secret|api[_-]?key|apikey|token(?!s)|credential|private[_-]?key)[A-Za-z0-9_-]*["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;}\]]+)/gi;
+const HOLDS_NO_SECRET = /^["']?(null|none|undefined|true|false|\d+(\.\d+)?|observed|estimated|stale|unavailable|conflicting|\[redacted\])["']?$/i;
+// A password inside an address: scheme://user:password@host
+const URL_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\/\s:@]*:)[^\/\s@]+(@)/gi;
 
 const TEXT_PATTERNS: RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE\s+KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE\s+KEY-----|$)/g,
@@ -38,7 +51,9 @@ const HOME_PATHS = /(?:\/home|\/Users)\/[^\/\s"'`\\\])}>,;]+|[A-Za-z]:[\\\/]User
 export function redactText(s: string): string {
   if (typeof s !== "string") return String(s);
   let out = s.replace(HOME_PATHS, "<home>");
+  out = out.replace(URL_PASSWORD, `$1${REDACTED}$2`);
   for (const p of TEXT_PATTERNS) out = out.replace(p, REDACTED);
+  out = out.replace(NAMED_SECRET, (m, name: string, value: string) => (HOLDS_NO_SECRET.test(value) ? m : name + REDACTED));
   return out;
 }
 

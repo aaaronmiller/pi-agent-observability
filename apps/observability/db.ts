@@ -9,7 +9,7 @@ import { assertInsideGuard } from "./test-guard.js";
 import { Database } from "bun:sqlite";
 import { chmodSync, lstatSync } from "node:fs";
 import { dirname } from "node:path";
-import { ensureOwnerDir } from "../../adapters/shared/safe-fs.js";
+import { ensureOwnerDir, tightenOwnerDir } from "../../adapters/shared/safe-fs.js";
 import type { EnvelopeEvent, RefusalReason } from "../../shared/envelope.js";
 import type { ObsEvent, SessionSummary, HealthResponse } from "../../shared/types.js";
 
@@ -71,7 +71,10 @@ export interface PreparedQueries {
 
 export function createDb(path: string): Database {
   assertInsideGuard(path);
+  const real = path !== ":memory:" && path !== "";
+  if (real) tightenOwnerDir(dirname(path)); // the legacy store lives in an owner-only folder
   const db = new Database(path);
+  if (real) chmodSync(path, 0o600); // and is itself owner-only; the journal files take the same mode
   db.run("PRAGMA journal_mode = WAL");
   db.run("PRAGMA busy_timeout = 5000");
   db.run(SCHEMA);

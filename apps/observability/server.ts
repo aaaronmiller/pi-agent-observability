@@ -20,7 +20,7 @@ import { sessionStatsReadings } from "./read-interface/stats-readings.js";
 import { createReadService } from "./read-interface/service.js";
 import { staleSecondsFrom } from "./read-interface/answers.js";
 import { resumeCommandsFor } from "../../adapters/registry.js";
-import { redactValue } from "../../adapters/shared/redact.js";
+import { redactValue, redactText } from "../../adapters/shared/redact.js";
 import { checkBind, createAccess } from "./access.js";
 import { WatchdogRunner } from "./watchdog/runner.js";
 import { allRules } from "./watchdog/rules.js";
@@ -171,6 +171,15 @@ function ingestEvent(event: ObsEvent): string | null {
   return isNew ? event.event_id : null;
 }
 
+/** Every text field of a legacy event is scrubbed before it is stored: key-shaped values and home folders are removed. */
+function scrubLegacy(evt: any): void {
+  for (const k of ["event_id", "session_id", "cwd", "session_file", "agent_name", "pool", "model", "provider"]) {
+    if (typeof evt[k] === "string") evt[k] = redactText(evt[k]);
+  }
+  if (Array.isArray(evt.tags)) evt.tags = evt.tags.map((t: unknown) => (typeof t === "string" ? redactText(t) : t));
+  evt.payload = redactValue(evt.payload) as any;
+}
+
 // ─── Request body reader with size cap ─────────────────────────────────────
 
 async function readBody(req: Request): Promise<string> {
@@ -306,7 +315,7 @@ async function handle(req: Request): Promise<Response> {
       // A missing sequence is not 0 (stack constitution IV): the event is refused.
       if (!Number.isSafeInteger(evt.seq)) { rejected.push(evt.event_id); continue; }
       evt.cwd = evt.cwd ?? "";
-      evt.payload = redactValue(evt.payload) as any; // key-shaped values are removed before storing
+      scrubLegacy(evt);
 
       const ingestedId = ingestEvent(evt as ObsEvent);
       if (ingestedId) {
