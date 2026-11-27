@@ -54,6 +54,20 @@ const OPTIONAL_TEXT = ["harness", "session_id", "project_id", "task_id", "semcon
 const plain = (v: unknown): v is string =>
   typeof v === "string" && v.length > 0 && v.length <= MAX_FIELD_LENGTH && !/[\u0000-\u001f\u007f]/.test(v);
 
+/** A time as RFC 3339 writes it: date, `T`, time, optional fraction, and a `Z` or a numeric offset. Nothing else is a time. */
+const RFC3339 = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|([+-])(\d{2}):(\d{2}))$/;
+export function isRfc3339(v: unknown): v is string {
+  if (typeof v !== "string" || v.length > 64) return false;
+  const m = RFC3339.exec(v);
+  if (!m) return false;
+  const [y, mo, d, h, mi, se] = [m[1], m[2], m[3], m[4], m[5], m[6]].map(Number);
+  if (mo < 1 || mo > 12 || h > 23 || mi > 59 || se > 59) return false;
+  if (m[7] !== undefined && (Number(m[8]) > 23 || Number(m[9]) > 59)) return false;
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return false;
+  return !Number.isNaN(Date.parse(v));
+}
+
 function depthOk(v: unknown, d = 0): boolean {
   if (d > MAX_DEPTH) return false;
   if (Array.isArray(v)) return v.length <= 1000 && v.every((x) => depthOk(x, d + 1));
@@ -78,7 +92,7 @@ export function validateEvent(input: unknown): Validation {
   for (const k of OPTIONAL_TEXT) if (e[k] !== undefined && !plain(e[k])) return bad("invalid_event", source, ver, `${k} malformed`);
   if (!Number.isSafeInteger(e.producer_epoch) || (e.producer_epoch as number) < 0) return bad("invalid_event", source, ver, "producer_epoch must be a non-negative integer");
   if (!Number.isSafeInteger(e.seq) || (e.seq as number) < 0) return bad("invalid_event", source, ver, "seq must be a non-negative integer");
-  if (typeof e.occurred_at !== "string" || e.occurred_at.length > 64 || Number.isNaN(Date.parse(e.occurred_at))) return bad("invalid_event", source, ver, "occurred_at must be a time");
+  if (!isRfc3339(e.occurred_at)) return bad("invalid_event", source, ver, "occurred_at must be an RFC 3339 time with an offset");
   if (e.payload === null || typeof e.payload !== "object" || Array.isArray(e.payload)) return bad("invalid_event", source, ver, "payload must be an object");
   if (!depthOk(e.payload)) return bad("invalid_event", source, ver, "payload too deep or too wide");
   if (new TextEncoder().encode(JSON.stringify(e.payload)).length > MAX_PAYLOAD_BYTES) return bad("invalid_event", source, ver, "payload too large");
