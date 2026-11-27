@@ -16,6 +16,7 @@
 import { producerName, SeqSource } from "./producer-state.ts";
 import { machineIdOrUnavailable } from "./machine-id.ts";
 import { redactValue } from "./redact.ts";
+import { toEnvelopeForm, type SessionClass } from "./envelope-form.ts";
 
 const OBS_SERVER = process.env.OBS_SERVER_URL ?? "http://127.0.0.1:43190";
 const OBS_TOKEN = process.env.OBS_AUTH_TOKEN ?? "";
@@ -49,6 +50,7 @@ export interface ObsEventEnvelope<P = unknown> {
   producer_id?: string;
   producer_epoch?: number;
   machine_id?: string;
+  session_class?: SessionClass;
 }
 
 export interface UsageSummary {
@@ -141,6 +143,8 @@ export interface SessionInfo {
   tags: string[];
   provider?: string;
   model?: string;
+  /** What the harness input states about how the session started; unstated is "unavailable". */
+  session_class?: SessionClass;
 }
 
 /**
@@ -197,11 +201,17 @@ export class ObsClient {
       producer_id: this.seqSource.producerId,
       producer_epoch: this.seqSource.epoch,
       machine_id: this.machineId,
+      session_class: this.sessionInfo.session_class,
     };
 
     this.pending.push(envelope as ObsEventEnvelope);
     this.scheduleFlush();
     return envelope;
+  }
+
+  /** The one wire form: the versioned envelope of contracts/event-envelope.md. */
+  toWire(e: ObsEventEnvelope): Record<string, unknown> {
+    return toEnvelopeForm(e as any, this.sessionInfo.pool || "adapter");
   }
 
   /** Force-send all pending events immediately. */
@@ -217,7 +227,7 @@ export class ObsClient {
       const res = await fetch(`${this.serverUrl}/events`, {
         method: "POST",
         headers,
-        body: JSON.stringify(batch),
+        body: JSON.stringify(batch.map((e) => this.toWire(e))),
         // An unreachable host can hold a connect for over a minute; fail fast and let backoff retry.
         signal: AbortSignal.timeout(5000),
       });

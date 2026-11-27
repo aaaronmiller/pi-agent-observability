@@ -17,6 +17,7 @@ import { ingestBatch } from "./intake.js";
 import { loadSettings, settingValue } from "./settings.js";
 import { createReadService } from "./read-interface/service.js";
 import { staleSecondsFrom } from "./read-interface/answers.js";
+import { resumeCommandsFor } from "../../adapters/registry.js";
 import { redactValue } from "../../adapters/shared/redact.js";
 import { checkBind, createAccess } from "./access.js";
 import { WatchdogRunner } from "./watchdog/runner.js";
@@ -483,34 +484,7 @@ async function handle(req: Request): Promise<Response> {
       const sid = session.session_id;
 
       // Build the appropriate resume command based on pool/agent
-      let commands: string[] = [];
-
-      if (pool.includes("pi") || agentName === "pi" || pool === "default" || pool === "manual-agent") {
-        // Pi / oh-my-pi session
-        if (sessionFile) {
-          commands.push(`pi --fork "${sessionFile}"`);
-          commands.push(`pi --session "${sessionFile}"`);
-        } else {
-          commands.push(`pi --fork ${sid}`);
-        }
-      }
-
-      if (pool.includes("claude-code") || agentName.includes("claude")) {
-        commands.push(`claude --resume ${sid}`);
-      }
-
-      if (pool.includes("codex-cli") || pool.includes("codex")) {
-        commands.push(`codex --continue ${sid}`);
-      }
-
-      if (pool.includes("hermes")) {
-        commands.push(`hermes chat --session ${sid}`);
-      }
-
-      if (commands.length === 0) {
-        commands.push(`# No specific resume command for pool="${pool}" agent="${agentName}"`);
-        commands.push(`# Session ID: ${sid}`);
-      }
+      const commands = resumeCommandsFor({ sid, pool, agentName, sessionFile });
 
       return jsonResponse({
         session_id: sid,

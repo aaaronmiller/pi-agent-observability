@@ -1,0 +1,1 @@
+{"hook_event_name":"PostToolUse","session_id":"session-1","cwd":"/work/project-a","tool_name":"Read","tool_use_id":"call-1","tool_input":{"path":"a.txt"},"tool_response":{"content":"ok"}}

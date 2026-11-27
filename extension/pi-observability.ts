@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { SeqSource } from "../adapters/shared/producer-state.ts";
 import { machineIdOrUnavailable } from "../adapters/shared/machine-id.ts";
 import { redactValue } from "../adapters/shared/redact.ts";
+import { toEnvelopeForm, sessionClassOf } from "../adapters/shared/envelope-form.ts";
 import {
   truncateToBytes,
   MAX_TEXT_FIELD,
@@ -345,7 +346,7 @@ class EventQueue {
       const response = await fetch(`${this.serverUrl}/events`, {
         method: "POST",
         headers,
-        body: JSON.stringify(batch),
+        body: JSON.stringify(batch.map((e: any) => toEnvelopeForm({ ...e, session_class: e.session_class ?? sessionClassOf(undefined) }, "pi"))),
       });
 
       if (!response.ok) {

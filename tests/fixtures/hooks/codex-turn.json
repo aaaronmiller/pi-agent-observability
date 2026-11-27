@@ -1,0 +1,1 @@
+{"type":"agent-turn-complete","thread-id":"thread-1","turn-id":"turn-1","cwd":"/work/project-a","input-messages":["hello"],"last-assistant-message":"done"}

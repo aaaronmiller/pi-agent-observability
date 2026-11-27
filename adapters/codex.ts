@@ -31,6 +31,7 @@
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { sessionClassOf } from "./shared/envelope-form.ts";
 import { ObsClient, type SessionInfo } from "./shared/obs-client.ts";
 
 const RESULT_TEXT_MAX = 2000;
@@ -247,6 +248,7 @@ async function main() {
     cwd: payload.cwd || process.cwd(),
     agent_name: process.env.OBS_NAME || "codex-cli",
     pool: process.env.OBS_POOL || "codex-cli",
+    session_class: sessionClassOf(payload),
     tags: tagsFromEnv(turn.effort),
     provider: turn.provider || "openai",
     model: turn.model,

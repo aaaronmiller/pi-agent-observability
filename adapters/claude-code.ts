@@ -26,6 +26,7 @@
 
 import { openSync, readSync, fstatSync, closeSync } from "node:fs";
 import { ObsClient, type SessionInfo } from "./shared/obs-client.ts";
+import { sessionClassOf } from "./shared/envelope-form.ts";
 
 const RESULT_TEXT_MAX = 2000;
 const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
@@ -130,6 +131,7 @@ function sessionFor(event: any, tail: TranscriptTail): SessionInfo {
     cwd: event.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd(),
     agent_name: "claude-code",
     pool: process.env.OBS_POOL || "claude-code",
+    session_class: sessionClassOf(event),
     tags,
     provider: "anthropic",
     model: tail.model || (typeof event.model === "string" ? event.model : event.model?.id) || "",

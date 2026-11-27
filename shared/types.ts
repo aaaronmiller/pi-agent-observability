@@ -102,7 +102,7 @@ export interface SystemPromptOptionsDigest {
   custom_prompt?: PromptText;
   /** Captured when --append-system-prompt is set. */
   append_system_prompt?: PromptText;
-  /** Pre-loaded context files (AGENTS.md / CLAUDE.md / etc.). */
+  /** Pre-loaded context files (agent instruction files). */
   context_files?: ContextFileDigest[];
   /** Pre-loaded skills with file metadata + content digest. */
   skills?: SkillDigest[];

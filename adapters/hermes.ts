@@ -32,6 +32,7 @@
  *   HERMES_HOOK_EVENT (set by Hermes Agent)
  */
 
+import { sessionClassOf } from "./shared/envelope-form.ts";
 import { ObsClient, type SessionInfo } from "./shared/obs-client.ts";
 
 // ─── Boot state ─────────────────────────────────────────────────────────────
@@ -105,6 +106,7 @@ function handleSessionStart(payload: any) {
     cwd: payload.cwd || process.cwd(),
     agent_name: process.env.OBS_NAME || "hermes",
     pool: process.env.OBS_POOL || "hermes",
+    session_class: sessionClassOf(payload),
     tags: [],
     provider: payload.provider || "",
     model: payload.model || "",
@@ -332,6 +334,7 @@ function ensureSession(payload: any) {
     cwd: payload.cwd || process.cwd(),
     agent_name: process.env.OBS_NAME || "hermes",
     pool: process.env.OBS_POOL || "hermes",
+    session_class: sessionClassOf(payload),
     tags: [],
     provider: "",
     model: "",
