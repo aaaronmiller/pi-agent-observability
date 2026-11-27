@@ -39,8 +39,30 @@ const latestWith = (events: StoredEvent[], key: string): StoredEvent | undefined
 export const SESSION_FIELDS = ["model", "provider", "effort", "session_class"] as const;
 export const AGENT_FIGURES = ["context_window_size", "context_in_use", "compaction_level", "compaction_count", "tokens_used", "tokens_per_second", "provider_latency", "running_time"] as const;
 
-function byTime(events: StoredEvent[]): StoredEvent[] {
-  return [...events].sort((a, b) => a.occurred_at.localeCompare(b.occurred_at) || a.seq - b.seq);
+/**
+ * The events of a session in the order they happened. Within one producer that is epoch then sequence, whatever its
+ * clock says (a clock can step back); the producers are then merged by the instant each stream's next event names,
+ * the clock serving only to place one producer against another, with the producer name breaking a tie.
+ */
+export function byTime(events: StoredEvent[]): StoredEvent[] {
+  const streams = new Map<string, StoredEvent[]>();
+  for (const e of events) { const q = streams.get(e.producer_id) ?? []; q.push(e); streams.set(e.producer_id, q); }
+  for (const q of streams.values()) q.sort((a, b) => a.producer_epoch - b.producer_epoch || a.seq - b.seq);
+  const instant = (e: StoredEvent) => { const t = Date.parse(e.occurred_at); return Number.isNaN(t) ? Infinity : t; };
+  const out: StoredEvent[] = [];
+  const heads = [...streams.entries()].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0));
+  const pos = new Map<string, number>(heads.map(([k]) => [k, 0]));
+  for (let left = events.length; left > 0; left--) {
+    let best: string | null = null;
+    for (const [k, q] of heads) {
+      const i = pos.get(k)!;
+      if (i >= q.length) continue;
+      if (best === null || instant(q[i]) < instant(streams.get(best)![pos.get(best)!])) best = k; // heads are in producer order, so a tie keeps the earlier name
+    }
+    out.push(streams.get(best!)![pos.get(best!)!]);
+    pos.set(best!, pos.get(best!)! + 1);
+  }
+  return out;
 }
 
 export function sessionAnswer(store: EventStore, session: string, ctx: Ctx) {
