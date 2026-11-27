@@ -2,6 +2,7 @@
 import type { EventStore, StoredEvent } from "../db.js";
 import { gapsOf } from "../watchdog/gaps.js";
 import { coverageEntries } from "../watchdog/coverage.js";
+import { STATES } from "../../../shared/envelope.js";
 import { applyStaleness, makeReading, type Reading } from "../../../shared/reading.js";
 
 export type Ctx = {
@@ -13,8 +14,20 @@ export type Ctx = {
   expectedPairs?: [string, string][] | null;
 };
 
-const rd = (e: StoredEvent, subject: string, measure: string, value: any, ctx: Ctx): Reading =>
-  applyStaleness(makeReading({ subject, measure, value, state: "observed", source: e.source, observed_at: e.occurred_at }), ctx.nowMs, ctx.staleSeconds(e.source));
+/** A value a producer reported as a Reading of its own ({ value, state, observed_at, reason? }) keeps that state. */
+function ownReading(v: unknown): { value: any; state: Reading["state"]; observed_at?: string; reason?: string; last_known_value?: any } | null {
+  if (v === null || typeof v !== "object" || Array.isArray(v)) return null;
+  const o = v as any;
+  return typeof o.state === "string" && (STATES as readonly string[]).includes(o.state) && "value" in o ? o : null;
+}
+
+const rd = (e: StoredEvent, subject: string, measure: string, value: any, ctx: Ctx): Reading => {
+  const own = ownReading(value);
+  const base = own
+    ? makeReading({ subject, measure, value: own.value, state: own.state, source: e.source, observed_at: own.observed_at ?? e.occurred_at, ...(own.reason ? { reason: own.reason } : {}), ...(own.last_known_value !== undefined ? { last_known_value: own.last_known_value } : {}) })
+    : makeReading({ subject, measure, value, state: "observed", source: e.source, observed_at: e.occurred_at });
+  return applyStaleness(base, ctx.nowMs, ctx.staleSeconds(e.source));
+};
 
 const gone = (subject: string, measure: string, ctx: Ctx): Reading =>
   makeReading({ subject, measure, value: null, state: "unavailable", source: "events", observed_at: new Date(ctx.nowMs).toISOString() });

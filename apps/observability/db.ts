@@ -188,13 +188,14 @@ export function prepare(db: Database): PreparedQueries {
   `);
 
   // ── Session stats (cost, tokens, errors) ──────────────────────────────
+  // A figure nobody reported is NULL, never 0 (REQ-020): SUM over no reported value is NULL.
   const getSessionStats = db.query(`
     SELECT
-      COALESCE(SUM(CASE WHEN type = 'assistant_message' THEN json_extract(payload_json, '$.usage.total_tokens') ELSE 0 END), 0) AS total_tokens,
-      COALESCE(SUM(CASE WHEN type = 'assistant_message' THEN json_extract(payload_json, '$.usage.input') ELSE 0 END), 0)        AS input_tokens,
-      COALESCE(SUM(CASE WHEN type = 'assistant_message' THEN json_extract(payload_json, '$.usage.output') ELSE 0 END), 0)       AS output_tokens,
-      COALESCE(SUM(CASE WHEN type = 'assistant_message' THEN json_extract(payload_json, '$.usage.cost_total') ELSE 0 END), 0)   AS total_cost,
-      COALESCE(SUM(CASE WHEN type = 'error' THEN 1 ELSE 0 END), 0) AS error_count
+      SUM(CASE WHEN type = 'assistant_message' THEN json_extract(payload_json, '$.usage.total_tokens') END) AS total_tokens,
+      SUM(CASE WHEN type = 'assistant_message' THEN json_extract(payload_json, '$.usage.input') END)        AS input_tokens,
+      SUM(CASE WHEN type = 'assistant_message' THEN json_extract(payload_json, '$.usage.output') END)       AS output_tokens,
+      SUM(CASE WHEN type = 'assistant_message' THEN json_extract(payload_json, '$.usage.cost_total') END)   AS total_cost,
+      CASE WHEN COUNT(*) = 0 THEN NULL ELSE SUM(CASE WHEN type = 'error' THEN 1 ELSE 0 END) END AS error_count
     FROM events
     WHERE session_id = $session_id
   `);

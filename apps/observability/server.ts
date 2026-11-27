@@ -15,6 +15,7 @@ import { fromDurableEnvelope, isDurableEnvelope } from "./envelope.js";
 import { openEventStore } from "./db.js";
 import { ingestBatch } from "./intake.js";
 import { loadSettings, settingValue } from "./settings.js";
+import { sessionStatsReadings } from "./read-interface/stats-readings.js";
 import { createReadService } from "./read-interface/service.js";
 import { staleSecondsFrom } from "./read-interface/answers.js";
 import { resumeCommandsFor } from "../../adapters/registry.js";
@@ -434,15 +435,7 @@ async function handle(req: Request): Promise<Response> {
     try {
       const row = q.getSessionStats.get({ $session_id: sidStats }) as any;
       const ctx = q.getSessionContext.get({ $session_id: sidStats }) as any;
-      return jsonResponse({
-        total_tokens: row.total_tokens ?? 0,
-        input_tokens: row.input_tokens ?? 0,
-        output_tokens: row.output_tokens ?? 0,
-        total_cost: row.total_cost ?? 0,
-        error_count: row.error_count ?? 0,
-        latest_input: ctx?.latest_input ?? null,
-        latest_ts: ctx?.latest_ts ?? null,
-      });
+      return jsonResponse(sessionStatsReadings(sidStats, row, ctx, new Date().toISOString()));
     } catch (err: any) {
       return jsonResponse({ error: err.message }, 500);
     }

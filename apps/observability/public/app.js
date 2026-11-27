@@ -506,7 +506,11 @@ async function fetchSessionStats(sid) {
     const url = apiUrl(`/sessions/${sid}/stats`);
     const res = await fetch(url, { headers: authHeaders() });
     if (!res.ok) return;
-    const stats = await res.json();
+    const readings = await res.json();
+    // The route answers Readings (REQ-020). This page still draws plain numbers; showing each state is the views part's work.
+    const stats = {};
+    for (const [k, r] of Object.entries(readings)) stats[k] = r && typeof r === "object" && "state" in r ? (r.value ?? undefined) : r;
+    stats.total_cost = stats.total_cost ?? 0; stats.total_tokens = stats.total_tokens ?? 0;
     STATE.sessionStats[sid] = stats;
     // Re-render sidebar if this session is visible
     if (STATE.sessions.some(s => s.session_id === sid)) renderSessions();
