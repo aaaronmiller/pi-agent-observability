@@ -1,0 +1,9 @@
+{
+  "records": [
+    { "id": "f1", "type": "load", "machine_id": "machine-a", "at": "2026-11-27T10:00:00.000Z", "load": 0.4 },
+    { "id": "f2", "type": "load", "machine_id": "machine-b", "at": "2026-11-27T10:00:00.000Z", "load": 0.7 },
+    { "id": "f3", "type": "job", "machine_id": "machine-a", "at": "2026-11-27T10:00:05.000Z", "job": "job-a", "state": "running" },
+    { "id": "f4", "type": "run", "machine_id": "machine-b", "at": "2026-11-27T10:00:09.000Z", "run": "run-a", "outcome": "succeeded" }
+  ],
+  "sample_interval_seconds": 60
+}

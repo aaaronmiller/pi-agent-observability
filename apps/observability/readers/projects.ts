@@ -49,3 +49,37 @@ export function readRecovery(store: EventStore, src: RecoverySource, now: () => 
   }
   return { stored, unavailable: false };
 }
+
+// ── Fleet (contracts/intake-from-projects.md, Fleet row; agreed) ──────────────────────────────────
+
+export type FleetRecord =
+  | { id: string; type: "load"; machine_id: string; at: string; load: number | null }
+  | { id: string; type: "job"; machine_id: string; at: string; job: string; state: string }
+  | { id: string; type: "run"; machine_id: string; at: string; run: string; outcome: string };
+export type FleetSource = { id: string; read(): FleetRecord[] };
+
+const FLEET_NAME = { load: "host.reading", job: "job.state", run: "run.outcome" } as const;
+
+/** Fleet's load readings, job states and run records become `discovery` events at their own times. A feed that stops records a gap, so the machine reads unavailable, never idle. */
+export function readFleet(store: EventStore, src: FleetSource, now: () => string = () => new Date().toISOString()): { stored: number; unavailable: boolean } {
+  let rows: FleetRecord[];
+  try { rows = src.read(); } catch (err) {
+    recordOwnEvent(store, "gap.found", "risk", { source: src.id, reason: (err as Error).message.slice(0, 200) }, now());
+    return { stored: 0, unavailable: true };
+  }
+  const mine = store.allEvents().filter((e) => e.source === src.id);
+  const seen = new Set(mine.map((e) => String((e.payload as any).record_id)));
+  let seq = mine.reduce((m, e) => Math.max(m, e.seq), 0);
+  let stored = 0;
+  for (const r of rows) {
+    if (seen.has(r.id)) continue;
+    const { id, type, machine_id, at, ...rest } = r as any;
+    const res = store.insert({
+      envelope_version: ENVELOPE_VERSION, producer_id: `reader-${src.id}`, producer_epoch: 1, seq: ++seq, source: src.id,
+      machine_id, occurred_at: at, kind: "discovery", name: FLEET_NAME[type as keyof typeof FLEET_NAME] ?? "host.reading",
+      payload: { record_id: id, ...rest }, rebuilt: false,
+    }, now());
+    if (res !== "ignored") stored++;
+  }
+  return { stored, unavailable: false };
+}

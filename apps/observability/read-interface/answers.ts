@@ -115,7 +115,13 @@ export function callsAnswer(store: EventStore, filter: { session?: string; task?
 export function utilizationAnswer(store: EventStore, ctx: Ctx) {
   const latest = new Map<string, StoredEvent>();
   for (const e of byTime(store.allEvents().filter((x) => x.name === "host.reading"))) latest.set(e.machine_id, e);
-  return { readings: [...latest.values()].map((e) => rd(e, e.machine_id, "load", e.payload.load ?? null, ctx)) };
+  // A source whose feed stopped reads unavailable for its machines, never idle (REQ-125).
+  const down = new Set(unavailableSources(store).map((u) => u.source));
+  return {
+    readings: [...latest.values()].map((e) => down.has(e.source)
+      ? makeReading({ subject: e.machine_id, measure: "load", value: null, state: "unavailable", source: e.source, observed_at: e.occurred_at, reason: "source_stopped" })
+      : rd(e, e.machine_id, "load", e.payload.load ?? null, ctx)),
+  };
 }
 
 export function outcomesAnswer(store: EventStore, ctx: Ctx) {

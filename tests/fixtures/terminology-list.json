@@ -40,7 +40,8 @@
     "custom.event",
     "recovery.restart",
     "skill.loaded",
-    "skill.outcome"
+    "skill.outcome",
+    "job.state"
   ],
   "fields": [
     "envelope_version",

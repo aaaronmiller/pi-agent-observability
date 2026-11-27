@@ -27,6 +27,7 @@ export const EVENT_NAMES: EventNameRow[] = [
   n("gateway.call", "discovery"),
   n("usage.row", "discovery"),
   n("host.reading", "discovery"),
+  n("job.state", "discovery"),
   n("status_header.figures", "discovery"),
   n("coverage.entry", "discovery"),
   n("event.rebuilt", "discovery"),
