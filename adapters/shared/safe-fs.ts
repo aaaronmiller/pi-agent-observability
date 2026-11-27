@@ -49,14 +49,41 @@ export function atomicWriteOwnerOnly(path: string, data: string): void {
   try { renameSync(tmp, path); } catch (e) { try { unlinkSync(tmp); } catch { /* gone */ } throw e; }
 }
 
+export interface LockOptions { staleMs?: number; /** test hook: runs after a lock is judged stale and before it is removed */ beforeBreak?: () => void }
+
+/**
+ * Breaks a stale lock so that two processes can never both believe they broke it. Breaking is itself
+ * guarded by an exclusive claim folder; the staleness is judged again under the claim, so a fresh lock
+ * taken by another process after this one first looked is never removed. Returns true when the caller
+ * should try to take the lock again at once.
+ */
+function breakStale(lock: string, staleMs: number, opts: LockOptions): boolean {
+  let stale = false;
+  try { stale = Date.now() - statSync(lock).mtimeMs > staleMs; } catch { return true; } // gone meanwhile
+  if (!stale) return false;
+  const claim = `${lock}.break`;
+  try { mkdirSync(claim, { mode: 0o700 }); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    // a breaker that died holding the claim: the claim is only ever held for microseconds
+    try { if (Date.now() - statSync(claim).mtimeMs > Math.max(staleMs, 10_000)) rmdirSync(claim); } catch { /* gone */ }
+    return false;
+  }
+  try {
+    opts.beforeBreak?.();
+    try { if (Date.now() - statSync(lock).mtimeMs > staleMs) rmdirSync(lock); } catch { /* gone or taken */ }
+  } finally { try { rmdirSync(claim); } catch { /* already gone */ } }
+  return true;
+}
+
 /** A short exclusive lock on a folder, for processes that run side by side. */
-export function withLock<T>(dir: string, f: () => T, waitMs = 3000): T {
+export function withLock<T>(dir: string, f: () => T, waitMs = 3000, opts: LockOptions = {}): T {
   const lock = join(dir, ".lock");
+  const staleMs = opts.staleMs ?? 10_000;
   const until = Date.now() + waitMs;
   for (;;) {
     try { mkdirSync(lock, { mode: 0o700 }); break; } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      try { if (Date.now() - statSync(lock).mtimeMs > 10_000) { rmdirSync(lock); continue; } } catch { continue; }
+      if (breakStale(lock, staleMs, opts)) continue;
       if (Date.now() > until) throw new Error("state lock busy");
       Bun.sleepSync(5);
     }
