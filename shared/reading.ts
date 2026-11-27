@@ -10,6 +10,8 @@ export type Reading<T = number | string | null> = {
   source: string;
   observed_at: string;
   last_known_value?: T | null;
+  /** When the last known value was observed; set with `stale`, so it is never read as current. */
+  last_known_at?: string;
 };
 
 export function makeReading<T = number | string | null>(r: Reading<T>): Reading<T> {
@@ -27,7 +29,7 @@ export function ageSeconds(observedAt: string, nowMs: number): number {
 }
 
 export function stale<T>(r: Reading<T>): Reading<T> {
-  return { ...r, state: "stale", last_known_value: r.value };
+  return { ...r, state: "stale", last_known_value: r.value, last_known_at: r.observed_at };
 }
 
 /** A reading older than the stale age is answered stale with its last known value. */

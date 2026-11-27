@@ -1,0 +1,13 @@
+{
+  "events": [
+    { "seq": 1, "source": "machine-a", "machine_id": "machine-a", "name": "host.reading", "occurred_at": "2026-11-27T10:04:00.000Z", "payload": { "load": 0.4 } },
+    { "seq": 2, "source": "machine-a", "machine_id": "machine-a", "name": "host.reading", "occurred_at": "2026-11-27T10:04:30.000Z", "payload": { "load": 0.6 } },
+    { "seq": 3, "source": "machine-b", "machine_id": "machine-b", "name": "host.reading", "occurred_at": "2026-11-27T10:04:20.000Z", "payload": { "load": 0.1 } },
+    { "seq": 4, "source": "harness-a", "machine_id": "machine-a", "session_id": "session-1", "name": "run.outcome", "occurred_at": "2026-11-27T10:01:00.000Z", "payload": { "outcome": "succeeded" } },
+    { "seq": 5, "source": "harness-a", "machine_id": "machine-a", "session_id": "session-2", "name": "run.outcome", "occurred_at": "2026-11-27T10:02:00.000Z", "payload": { "outcome": "failed" } },
+    { "seq": 6, "source": "harness-a", "machine_id": "machine-b", "session_id": "session-3", "name": "run.outcome", "occurred_at": "2026-11-27T10:03:00.000Z", "payload": { "outcome": "succeeded" } }
+  ],
+  "alerts": [
+    { "alert_id": "agent_silent:session-9:1", "rule": "agent_silent", "subject": "session-9", "raised_at": "2026-11-27T10:04:00.000Z" }
+  ]
+}

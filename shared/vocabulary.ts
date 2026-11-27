@@ -20,6 +20,7 @@ export const EVENT_NAMES: EventNameRow[] = [
   n("session.start", "discovery"),
   n("session.end", "discovery"),
   n("heartbeat", "discovery"),
+  n("run.outcome", "discovery"),
   n("tool.start", "discovery"),
   n("tool.end", "discovery"),
   n("model.call", "discovery"),

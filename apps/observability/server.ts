@@ -15,6 +15,8 @@ import { fromDurableEnvelope, isDurableEnvelope } from "./envelope.js";
 import { openEventStore } from "./db.js";
 import { ingestBatch } from "./intake.js";
 import { loadSettings, settingValue } from "./settings.js";
+import { createReadService } from "./read-interface/service.js";
+import { staleSecondsFrom } from "./read-interface/answers.js";
 import { WatchdogRunner } from "./watchdog/runner.js";
 import { allRules } from "./watchdog/rules.js";
 import { MAX_BATCH } from "../../shared/envelope.js";
@@ -48,7 +50,9 @@ if (!settingsResult.ok) { console.error(`  settings refused: ${settingsResult.re
 const eventStore = openEventStore(process.env.OBS_EVENT_STORE ?? settingValue<string>(settingsResult.settings, "store_path"));
 
 // The watchdog runs inside this process; it adds no process of its own.
-new WatchdogRunner(eventStore, allRules).start();
+new WatchdogRunner(eventStore, allRules(settingValue<number>(settingsResult.settings, "alert_time"))).start();
+
+const readService = createReadService({ store: () => eventStore, staleSeconds: staleSecondsFrom(settingValue<any[]>(settingsResult.settings, "source_list")), token: process.env.OBS_AUTH_TOKEN ?? null, retention: { value: settingValue(settingsResult.settings, "retention"), standing: settingsResult.settings.retention.standing } });
 
 const db: Database = createDb(DB_PATH);
 const q = prepare(db);
@@ -288,6 +292,9 @@ async function handle(req: Request): Promise<Response> {
   if (pathname.match(/\.(js|css|svg|png|ico)$/)) {
     return serveStatic(pathname.replace(/^\//, "")) ?? textResponse("not found", 404, "text/plain");
   }
+
+  // The read interface does its own access check: header only, loopback Host.
+  if (pathname.startsWith("/read/")) return readService.handle(req);
 
   // ── Auth wall for everything else ──────────────────────────────────────
   if (!checkAuth(req)) {

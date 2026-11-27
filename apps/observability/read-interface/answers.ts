@@ -1,0 +1,89 @@
+/** The answers of the read interface (contracts/read-interface.md): every value is a Reading. */
+import type { EventStore, StoredEvent } from "../db.js";
+import { applyStaleness, makeReading, type Reading } from "../../../shared/reading.js";
+
+export type Ctx = {
+  nowMs: number;
+  /** Seconds after which a reading from this source is stale: twice its reporting interval, else five minutes. */
+  staleSeconds: (source: string) => number;
+  retention?: { value: unknown; standing: string };
+};
+
+const rd = (e: StoredEvent, subject: string, measure: string, value: any, ctx: Ctx): Reading =>
+  applyStaleness(makeReading({ subject, measure, value, state: "observed", source: e.source, observed_at: e.occurred_at }), ctx.nowMs, ctx.staleSeconds(e.source));
+
+const gone = (subject: string, measure: string, ctx: Ctx): Reading =>
+  makeReading({ subject, measure, value: null, state: "unavailable", source: "events", observed_at: new Date(ctx.nowMs).toISOString() });
+
+const latestWith = (events: StoredEvent[], key: string): StoredEvent | undefined =>
+  [...events].reverse().find((e) => e.payload && key in e.payload);
+
+export const SESSION_FIELDS = ["model", "provider", "effort", "session_class"] as const;
+export const AGENT_FIGURES = ["context_window_size", "context_in_use", "compaction_level", "compaction_count", "tokens_used", "tokens_per_second", "provider_latency", "running_time"] as const;
+
+function byTime(events: StoredEvent[]): StoredEvent[] {
+  return [...events].sort((a, b) => a.occurred_at.localeCompare(b.occurred_at) || a.seq - b.seq);
+}
+
+export function sessionAnswer(store: EventStore, session: string, ctx: Ctx) {
+  const events = byTime(store.eventsOfSession(session));
+  if (events.length === 0) return { found: false, readings: [] as Reading[] };
+  const readings: Reading[] = [];
+  for (const f of SESSION_FIELDS) {
+    const e = latestWith(events, f);
+    readings.push(e ? rd(e, session, f, e.payload[f], ctx) : gone(session, f, ctx));
+  }
+  const last = events[events.length - 1];
+  readings.push(rd(last, session, "last_event_at", last.occurred_at, ctx));
+  return { found: true, readings };
+}
+
+export function agentFiguresAnswer(store: EventStore, session: string, ctx: Ctx) {
+  const events = byTime(store.eventsOfSession(session));
+  const readings = AGENT_FIGURES.map((f) => {
+    const e = latestWith(events, f);
+    return e ? rd(e, session, f, e.payload[f], ctx) : gone(session, f, ctx);
+  });
+  return { found: events.length > 0, readings };
+}
+
+export function alertsAnswer(store: EventStore) {
+  return { alerts: store.alerts() };
+}
+
+export function coverageAnswer(store: EventStore, ctx: Ctx) {
+  const rows = store.db.query("SELECT machine_id, harness, MAX(received_at) AS last_arrival_at FROM events WHERE harness IS NOT NULL GROUP BY machine_id, harness ORDER BY machine_id, harness").all() as any[];
+  return {
+    entries: rows.map((r) => ({ machine_id: r.machine_id, harness: r.harness, expected: true, last_arrival_at: r.last_arrival_at, arrival_state: "arriving" })),
+    refusals: store.refusals(),
+    unknown_kinds: store.unknownKinds(),
+    retention: ctx.retention ?? null,
+  };
+}
+
+export function callsAnswer(store: EventStore, filter: { session?: string; task?: string; attempt?: string }, ctx: Ctx) {
+  const all = store.allEvents().filter((e) => e.name === "model.call" || e.name === "gateway.call");
+  const rows = all.filter((e) => (!filter.session || e.session_id === filter.session) && (!filter.task || e.task_id === filter.task));
+  return { calls: rows.map((e) => ({ call_id: e.payload.call_id ?? `${e.producer_id}:${e.producer_epoch}:${e.seq}`, source: e.source, occurred_at: e.occurred_at })), readings: [] as Reading[], ctx_at: new Date(ctx.nowMs).toISOString() };
+}
+
+export function utilizationAnswer(store: EventStore, ctx: Ctx) {
+  const latest = new Map<string, StoredEvent>();
+  for (const e of byTime(store.allEvents().filter((x) => x.name === "host.reading"))) latest.set(e.machine_id, e);
+  return { readings: [...latest.values()].map((e) => rd(e, e.machine_id, "load", e.payload.load ?? null, ctx)) };
+}
+
+export function outcomesAnswer(store: EventStore, ctx: Ctx) {
+  return { readings: byTime(store.allEvents().filter((x) => x.name === "run.outcome")).map((e) => rd(e, e.session_id ?? "unknown", "run_outcome", e.payload.outcome ?? null, ctx)) };
+}
+
+export function stalledAnswer(store: EventStore) {
+  const open = store.db.query("SELECT rule, subject, raised_at FROM alerts WHERE rule IN ('agent_silent','agent_failed') AND closed_at IS NULL ORDER BY raised_at").all() as any[];
+  return { readings: open.map((a) => makeReading({ subject: a.subject, measure: a.rule, value: "open", state: "observed", source: "events-watchdog", observed_at: a.raised_at })) };
+}
+
+/** Twice the source's reporting interval; five minutes where none is stated (REQ-085). */
+export function staleSecondsFrom(list: { source: string; interval_seconds?: number }[]): (source: string) => number {
+  const m = new Map(list.map((x) => [x.source, x.interval_seconds]));
+  return (source) => { const i = m.get(source); return typeof i === "number" && i > 0 ? i * 2 : 300; };
+}
