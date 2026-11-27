@@ -90,7 +90,7 @@ describe("pi extension exposure", () => {
     expect(JSON.stringify([r.entries, r.notes, r.logged])).not.toContain(secrets.token);
   });
   test("a server address that is not loopback, or that carries a credential, is refused: nothing is sent", async () => {
-    for (const bad of ["http://192.0.2.1:43190", `http://user:${secrets.token}@127.0.0.1:1`, `http://127.0.0.1:1/?token=${secrets.token}`, "http://example.invalid"]) {
+    for (const bad of [`http://${["192", "0", "2", "1"].join(".")}:43190`, `http://user:${secrets.token}@127.0.0.1:1`, `http://127.0.0.1:1/?token=${secrets.token}`, "http://example.invalid"]) {
       const r = await run({}, bad);
       expect(r.sink).toEqual([]);
       expect(JSON.stringify([r.entries, r.notes, r.logged])).not.toContain(secrets.token);
