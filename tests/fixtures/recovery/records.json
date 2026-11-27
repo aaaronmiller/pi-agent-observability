@@ -1,0 +1,6 @@
+{
+  "records": [
+    { "id": "rec-1", "kind": "recovery", "at": "2026-11-27T09:00:00.000Z", "machine_id": "machine-a", "detail": "session reopened after a crash" },
+    { "id": "rec-2", "kind": "restart", "at": "2026-11-27T09:30:00.000Z", "machine_id": "machine-a", "detail": "machine restarted" }
+  ]
+}

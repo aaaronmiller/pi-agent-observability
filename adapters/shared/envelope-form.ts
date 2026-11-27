@@ -4,6 +4,7 @@
  * and the pi extension send one form (REQ-001, REQ-003).
  */
 import { ENVELOPE_VERSION } from "../../shared/envelope.ts";
+import { SEMCONV_VERSION, STANDARD_MEASUREMENTS } from "../../shared/vocabulary.ts";
 import { captureOn, stripContent } from "./payload-capture.ts";
 import { redactValue } from "./redact.ts";
 
@@ -41,7 +42,17 @@ export function toEnvelopeForm(e: LegacyEvent, harness: string): Record<string, 
   if (e.type === "session_shutdown" && payload.outcome === undefined && typeof payload.reason === "string") payload.outcome = payload.reason === "quit" ? "ended" : payload.reason;
   if (e.provider) payload.provider ??= e.provider;
   if (e.model) payload.model ??= e.model;
+  // standard measurements carry the open standard's name and the version of its conventions (R-15)
+  const usage = payload.usage as Record<string, unknown> | undefined;
+  const measurements: Record<string, number> = {};
+  if (usage && typeof usage === "object") {
+    const given: Record<string, unknown> = { input_tokens: usage.input, output_tokens: usage.output };
+    for (const [field, std] of Object.entries(STANDARD_MEASUREMENTS)) if (typeof given[field] === "number") measurements[std] = given[field] as number;
+  }
+  const standard = Object.keys(measurements).length > 0;
+  if (standard) payload.measurements = measurements;
   return {
+    ...(standard ? { semconv_version: SEMCONV_VERSION } : {}),
     envelope_version: ENVELOPE_VERSION,
     producer_id: e.producer_id ?? harness,
     producer_epoch: e.producer_epoch ?? 0,

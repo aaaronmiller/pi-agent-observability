@@ -36,6 +36,8 @@ export const EVENT_NAMES: EventNameRow[] = [
   n("event.refused", "risk"),
   n("event.unknown_kind", "risk"),
   n("recovery.recovered", "recovery"),
+  n("recovery.record", "recovery"),
+  n("recovery.restart", "recovery"),
 ];
 
 export const ENVELOPE_FIELDS = [
@@ -48,3 +50,12 @@ export const FIELD_NAMES = [
   "session_class", "header_state", "call_sources", "join_state", "delivery_state", "arrival_state", "tool_outcome",
   "refusal_reason", "state", "observed_at", "last_known_value",
 ].map((name) => ({ name, standing: STANDING }));
+
+/** Version of the OpenTelemetry semantic conventions the standard names below follow (research R-15; standing proposed). */
+export const SEMCONV_VERSION = "1.28.0";
+
+/** Standard measurement names, keyed by this component's own field (REQ-165). */
+export const STANDARD_MEASUREMENTS: Record<string, string> = {
+  input_tokens: "gen_ai.usage.input_tokens",
+  output_tokens: "gen_ai.usage.output_tokens",
+};
