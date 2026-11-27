@@ -57,6 +57,8 @@ export function coverageAnswer(store: EventStore, ctx: Ctx) {
   return {
     entries: rows.map((r) => ({ machine_id: r.machine_id, harness: r.harness, expected: true, last_arrival_at: r.last_arrival_at, arrival_state: "arriving" })),
     refusals: store.refusals(),
+    invalid_sources: invalidSources(store),
+    unavailable_sources: unavailableSources(store),
     unknown_kinds: store.unknownKinds(),
     gaps: gapsOf(store),
     retention: ctx.retention ?? null,
@@ -88,4 +90,30 @@ export function stalledAnswer(store: EventStore) {
 export function staleSecondsFrom(list: { source: string; interval_seconds?: number }[]): (source: string) => number {
   const m = new Map(list.map((x) => [x.source, x.interval_seconds]));
   return (source) => { const i = m.get(source); return typeof i === "number" && i > 0 ? i * 2 : 300; };
+}
+
+/** Sources whose events were refused, with the reason and how many (REQ-167). */
+function invalidSources(store: EventStore) {
+  const by = new Map<string, { source: string; refusal_reason: string; count: number; last_at: string }>();
+  for (const r of store.refusals()) {
+    const k = `${r.source}|${r.refusal_reason}`;
+    const cur = by.get(k);
+    by.set(k, { source: r.source, refusal_reason: r.refusal_reason, count: (cur?.count ?? 0) + 1, last_at: cur && cur.last_at > r.received_at ? cur.last_at : r.received_at });
+  }
+  return [...by.values()];
+}
+
+/** Sources a reader could not read, with the reason, until the source has an event newer than the gap. */
+function unavailableSources(store: EventStore) {
+  const gaps = store.allEvents().filter((e) => e.name === "gap.found" && typeof (e.payload as any).source === "string" && typeof (e.payload as any).reason === "string");
+  const latest = new Map<string, { source: string; reason: string; since: string }>();
+  for (const g of gaps) {
+    const p = g.payload as any;
+    const cur = latest.get(p.source);
+    if (!cur || cur.since < g.occurred_at) latest.set(p.source, { source: p.source, reason: p.reason, since: g.occurred_at });
+  }
+  return [...latest.values()].filter((u) => {
+    const row = store.db.query("SELECT MAX(received_at) AS m FROM events WHERE source = $s").get({ $s: u.source } as any) as any;
+    return !row?.m || row.m < u.since;
+  });
 }

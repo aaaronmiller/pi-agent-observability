@@ -1,0 +1,7 @@
+{
+  "semconv_version": "1.28.0",
+  "measurements": [
+    {"name":"gen_ai.client.token.usage","value":120,"unit":"token","at":"2026-11-27T10:00:00.000Z","session_id":"session-n1","attributes":{"gen_ai.request.model":"model-a","gen_ai.token.type":"input"}},
+    {"name":"gen_ai.client.operation.duration","value":1.4,"unit":"s","at":"2026-11-27T10:00:01.000Z","session_id":"session-n1","attributes":{"gen_ai.request.model":"model-a"}}
+  ]
+}
