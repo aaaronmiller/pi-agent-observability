@@ -1,4 +1,5 @@
 /** The answers of the read interface (contracts/read-interface.md): every value is a Reading. */
+import { readFileSync } from "node:fs";
 import type { EventStore, StoredEvent } from "../db.js";
 import { gapsOf } from "../watchdog/gaps.js";
 import { coverageEntries } from "../watchdog/coverage.js";
@@ -156,4 +157,28 @@ function unavailableSources(store: EventStore) {
     const row = store.db.query("SELECT MAX(received_at) AS m FROM events WHERE source = $s").get({ $s: u.source } as any) as any;
     return !row?.m || row.m < u.since;
   });
+}
+
+/** Resolves one log position of one session to its text, or null when the log cannot be read. */
+export type LocatorResolver = (loc: { harness: string; session_id: string; position: number }) => string | null;
+
+/** A resolver for a session log kept as one JSON record per line; `first` is the position of the first line. */
+export function jsonlLogResolver(pathOf: (session_id: string) => string | null, first = 1): LocatorResolver {
+  return ({ session_id, position }) => {
+    try {
+      const path = pathOf(session_id);
+      if (!path) return null;
+      const line = readFileSync(path, "utf8").split("\n").filter((l) => l.length > 0)[position - first];
+      return line ?? null;
+    } catch { return null; }
+  };
+}
+
+/** Content is fetched through the locator from the session's own log; when the log is gone it is `unavailable` (REQ-006). */
+export function contentByLocator(locator: string, resolve: LocatorResolver, at: string): Reading {
+  const m = /^([A-Za-z0-9._:-]+?):([A-Za-z0-9._:-]+)#(\d+)$/.exec(locator);
+  const unavailable = (reason: string) => makeReading({ subject: locator.slice(0, 80), measure: "content", value: null, state: "unavailable", source: "session-log", observed_at: at, reason });
+  if (!m) return unavailable("not a locator");
+  const text = resolve({ harness: m[1], session_id: m[2], position: Number(m[3]) });
+  return text === null ? unavailable("the session's own record could not be read") : makeReading({ subject: locator, measure: "content", value: text, state: "observed", source: "session-log", observed_at: at });
 }

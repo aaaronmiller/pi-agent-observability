@@ -62,6 +62,7 @@ test("a session with no event reads as not found, and fields nobody reported are
   expect(deriveSession(store.allEvents(), "none")).toBeNull();
   ingestBatch(store, [toEnvelopeForm(legacy("s-x", "", "turn_start", {}, "2026-11-27T10:00:00.000Z"), "harness-a")]);
   const r = deriveSession(store.allEvents(), "s-x")!;
-  expect(r).toMatchObject({ model: "unavailable", provider: "unavailable", effort: "unavailable", project_id: "unavailable", ended_at: "unavailable", locator: "unavailable" });
+  expect(r).toMatchObject({ model: "unavailable", provider: "unavailable", effort: "unavailable", project_id: "unavailable", ended_at: "unavailable" });
+  expect(r.locator).toMatch(/^harness-a:s-x#\d+$/);
   store.close();
 });

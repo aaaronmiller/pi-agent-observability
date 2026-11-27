@@ -1,0 +1,3 @@
+{"role":"user","text":"fixture prompt text one"}
+{"role":"assistant","text":"fixture reply text two","thinking":"fixture thinking text three"}
+{"role":"tool","name":"bash","args":"fixture tool argument four","result":"fixture tool result five"}

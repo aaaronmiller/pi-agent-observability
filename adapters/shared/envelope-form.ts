@@ -60,6 +60,8 @@ export function toEnvelopeForm(e: LegacyEvent, harness: string): Record<string, 
     try { project_id = defaultProjectIdentity().identify(e.session_id, e.cwd); } catch { project_id = undefined; }
   }
   return {
+    // The session's own record holds the text; the store holds only this pointer (REQ-006). Position 1 is the first record of the log.
+    locator: `${harness}:${e.session_id}#${e.seq}`,
     ...(project_id ? { project_id } : {}),
     ...(standard ? { semconv_version: SEMCONV_VERSION } : {}),
     envelope_version: ENVELOPE_VERSION,
