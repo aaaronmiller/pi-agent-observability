@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import type { EventStore, StoredEvent } from "../db.js";
 import { gapsOf } from "../watchdog/gaps.js";
+import { callRows } from "../readers/call-join.js";
 import { coverageEntries } from "../watchdog/coverage.js";
 import { STATES } from "../../../shared/envelope.js";
 import { applyStaleness, conflicting, makeReading, type Reading } from "../../../shared/reading.js";
@@ -130,10 +131,12 @@ export function coverageAnswer(store: EventStore, ctx: Ctx) {
   };
 }
 
+/** Call rows (data-model.md, Call row): every value a Reading, with the session, task and attempt each row belongs to. */
 export function callsAnswer(store: EventStore, filter: { session?: string; task?: string; attempt?: string }, ctx: Ctx) {
-  const all = store.allEvents().filter((e) => e.name === "model.call" || e.name === "gateway.call");
-  const rows = all.filter((e) => (!filter.session || e.session_id === filter.session) && (!filter.task || e.task_id === filter.task));
-  return { calls: rows.map((e) => ({ call_id: e.payload.call_id ?? `${e.producer_id}:${e.producer_epoch}:${e.seq}`, source: e.source, occurred_at: e.occurred_at })), readings: [] as Reading[], ctx_at: new Date(ctx.nowMs).toISOString() };
+  const at = new Date(ctx.nowMs).toISOString();
+  const calls = callRows(store, () => at).filter((r) =>
+    (!filter.session || r.session_id === filter.session) && (!filter.task || r.task_id === filter.task) && (!filter.attempt || r.attempt_id === filter.attempt));
+  return { calls, readings: [] as Reading[], ctx_at: at };
 }
 
 export function utilizationAnswer(store: EventStore, ctx: Ctx) {
