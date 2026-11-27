@@ -190,29 +190,32 @@ export class ObsClient {
     const sid = this.sessionInfo.session_id;
     // The sequence comes from the saved producer state: it rises by one per event, is written before the
     // event is buffered, and continues across the short-lived processes of the hook adapters.
-    const seq = this.seqSource.next();
-    this.seqCounters.set(sid, seq + 1);
-
-    const envelope: ObsEventEnvelope<P> = {
-      event_id: crypto.randomUUID(),
-      ts: new Date().toISOString(),
-      type,
-      session_id: sid,
-      cwd: this.sessionInfo.cwd,
-      agent_name: this.sessionInfo.agent_name,
-      pool: this.sessionInfo.pool,
-      tags: this.sessionInfo.tags,
-      provider: this.sessionInfo.provider,
-      model: this.sessionInfo.model,
-      payload: redactValue(payload) as P,
-      seq,
-      producer_id: this.seqSource.producerId,
-      producer_epoch: this.seqSource.epoch,
-      machine_id: this.machineId,
-      session_class: this.sessionInfo.session_class,
-    };
-
-    this.buffer.append(this.toWire(envelope as ObsEventEnvelope));
+    let envelope!: ObsEventEnvelope<P>;
+    // The sequence number is taken and the record appended under one lock, so processes sharing the
+    // buffer never skip, repeat or reorder a number.
+    this.buffer.appendWith(() => {
+      const seq = this.seqSource.next();
+      this.seqCounters.set(sid, seq + 1);
+      envelope = {
+        event_id: crypto.randomUUID(),
+        ts: new Date().toISOString(),
+        type,
+        session_id: sid,
+        cwd: this.sessionInfo.cwd,
+        agent_name: this.sessionInfo.agent_name,
+        pool: this.sessionInfo.pool,
+        tags: this.sessionInfo.tags,
+        provider: this.sessionInfo.provider,
+        model: this.sessionInfo.model,
+        payload: redactValue(payload) as P,
+        seq,
+        producer_id: this.seqSource.producerId,
+        producer_epoch: this.seqSource.epoch,
+        machine_id: this.machineId,
+        session_class: this.sessionInfo.session_class,
+      };
+      return this.toWire(envelope as ObsEventEnvelope);
+    });
     this.scheduleFlush();
     return envelope;
   }

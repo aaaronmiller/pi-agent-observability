@@ -5,7 +5,7 @@
  * session, the sequence range and the count, each time. The loss is also written into the buffer as
  * a `risk` event so it reaches the store. Buffered events leave only when the store has taken them.
  */
-import { appendFileSync, closeSync, existsSync, openSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteOwnerOnly, ensureOwnerDir, withLock } from "./safe-fs.ts";
 
@@ -29,20 +29,42 @@ export class CaptureBuffer {
     this.path = join(dir, `${producer.replace(/[^A-Za-z0-9._-]/g, "_")}.ndjson`);
   }
 
+  /** Whole, parseable lines only: a torn record left by a crash is skipped. */
   private lines(): string[] {
-    if (!existsSync(this.path)) return [];
-    return readFileSync(this.path, "utf8").split("\n").filter(Boolean);
+    let st; try { st = lstatSync(this.path); } catch { return []; }
+    if (st.isSymbolicLink() || !st.isFile()) throw new Error("buffer file is not a regular file");
+    return readFileSync(this.path, "utf8").split("\n").filter((l) => { if (!l) return false; try { JSON.parse(l); return true; } catch { return false; } });
   }
 
-  append(event: Record<string, any>): void {
-    // O_APPEND with mode 0600: concurrent short-lived processes each add whole lines.
-    const fd = openSync(this.path, "a", 0o600);
-    try { appendFileSync(fd, JSON.stringify(event) + "\n"); } finally { closeSync(fd); }
-    if (statSync(this.path).size > this.o.limitBytes) this.compact();
+  /** The buffer's lock is held for every append, compaction and removal, so no process rewrites the file under another. */
+  private locked<T>(f: () => T): T { return withLock(this.dir, f, 15_000); }
+
+  append(event: Record<string, any>): void { this.appendWith(() => event); }
+
+  /**
+   * Builds the record (so its sequence number is taken) and appends it under one lock: the file order is
+   * the sequence order across processes. The record is written in one call to a no-follow, owner-only,
+   * append-mode file; a torn last record from a crash is closed with a newline first, so it cannot join the next.
+   */
+  appendWith(build: () => Record<string, any>): Record<string, any> {
+    return this.locked(() => {
+      const event = build();
+      const fd = openSync(this.path, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+      try {
+        const st = fstatSync(fd);
+        if (!st.isFile() || (st.mode & 0o077) !== 0) throw new Error("buffer file is not an owner-only regular file");
+        let torn = false;
+        if (st.size > 0) { const one = Buffer.alloc(1); readSync(fd, one, 0, 1, st.size - 1); torn = one[0] !== 0x0a; }
+        const line = (torn ? "\n" : "") + JSON.stringify(event) + "\n";
+        writeSync(fd, line);
+        if (st.size + line.length > this.o.limitBytes) this.compactLocked();
+      } finally { closeSync(fd); }
+      return event;
+    });
   }
 
-  private compact(): void {
-    withLock(this.dir, () => {
+  private compactLocked(): void {
+    {
       const lines = this.lines();
       let total = lines.reduce((n, l) => n + l.length + 1, 0);
       const keep: string[] = [];
@@ -70,16 +92,16 @@ export class CaptureBuffer {
         } else keep.push(JSON.stringify(this.o.lossEvent(loss)));
       }
       atomicWriteOwnerOnly(this.path, keep.join("\n") + "\n");
-    });
+    }
   }
 
-  count(): number { return this.lines().length; }
-  peek(n: number): Record<string, any>[] { return this.lines().slice(0, n).map((l) => JSON.parse(l)); }
+  count(): number { return this.locked(() => this.lines().length); }
+  peek(n: number): Record<string, any>[] { return this.locked(() => this.lines().slice(0, n).map((l) => JSON.parse(l))); }
 
   /** Removes exactly the events the store has taken, by identity. */
   ack(sent: Record<string, any>[]): void {
     const gone = new Set(sent.map(key));
-    withLock(this.dir, () => {
+    this.locked(() => {
       const rest = this.lines().filter((l) => { try { return !gone.has(key(JSON.parse(l))); } catch { return false; } });
       atomicWriteOwnerOnly(this.path, rest.length ? rest.join("\n") + "\n" : "");
     });
