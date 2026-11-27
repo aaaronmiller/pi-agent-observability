@@ -526,3 +526,37 @@ export function openEventStore(path: string): EventStore {
     close: () => db.close(),
   };
 }
+
+export type SessionRow = {
+  session_id: string; harness: string; machine_id: string; project_id: string | "unavailable"; model: string | "unavailable";
+  provider: string | "unavailable"; effort: string | "unavailable"; started_at: string; ended_at: string | "unavailable";
+  state: "ended" | "unavailable"; locator: string | "unavailable"; session_class: string; header_seen: string;
+};
+
+/** The shared Session row, derived from the session's events alone (data-model.md, Session). It holds no folder and no file path. */
+export function deriveSession(events: StoredEvent[], sessionId: string): SessionRow | null {
+  const evs = events.filter((e) => e.session_id === sessionId)
+    .sort((a, b) => a.occurred_at.localeCompare(b.occurred_at) || a.producer_epoch - b.producer_epoch || a.seq - b.seq);
+  if (evs.length === 0) return null;
+  const latest = (f: (e: StoredEvent) => unknown): string | "unavailable" => {
+    for (let i = evs.length - 1; i >= 0; i--) { const v = f(evs[i]); if (typeof v === "string" && v) return v; }
+    return "unavailable";
+  };
+  const start = evs.find((e) => e.name === "session.start");
+  const end = [...evs].reverse().find((e) => e.name === "session.end");
+  return {
+    session_id: sessionId,
+    harness: latest((e) => e.harness) === "unavailable" ? evs[0].source : latest((e) => e.harness),
+    machine_id: evs[0].machine_id,
+    project_id: latest((e) => e.project_id),
+    model: latest((e) => (e.payload as any).model),
+    provider: latest((e) => (e.payload as any).provider),
+    effort: latest((e) => (e.payload as any).effort),
+    started_at: (start ?? evs[0]).occurred_at,
+    ended_at: end ? end.occurred_at : "unavailable",
+    state: end ? "ended" : "unavailable",
+    locator: latest((e) => e.locator),
+    session_class: latest((e) => (e.payload as any).session_class),
+    header_seen: latest((e) => (e.payload as any).header_state),
+  };
+}

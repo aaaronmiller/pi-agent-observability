@@ -7,6 +7,7 @@ import { ENVELOPE_VERSION } from "../../shared/envelope.ts";
 import { SEMCONV_VERSION, STANDARD_MEASUREMENTS } from "../../shared/vocabulary.ts";
 import { captureOn, stripContent } from "./payload-capture.ts";
 import { redactValue } from "./redact.ts";
+import { defaultProjectIdentity } from "./project-identity.ts";
 
 export type SessionClass = "headless" | "operator" | "unavailable";
 
@@ -51,7 +52,14 @@ export function toEnvelopeForm(e: LegacyEvent, harness: string): Record<string, 
   }
   const standard = Object.keys(measurements).length > 0;
   if (standard) payload.measurements = measurements;
+  // Folder paths never go into the shared store: the folder becomes a placeholder project identity and the path stays in local state.
+  for (const k of ["cwd", "session_file", "previous_session_file", "folder_path"]) delete payload[k];
+  let project_id: string | undefined;
+  if (typeof e.cwd === "string" && e.cwd && e.session_id) {
+    try { project_id = defaultProjectIdentity().identify(e.session_id, e.cwd); } catch { project_id = undefined; }
+  }
   return {
+    ...(project_id ? { project_id } : {}),
     ...(standard ? { semconv_version: SEMCONV_VERSION } : {}),
     envelope_version: ENVELOPE_VERSION,
     producer_id: e.producer_id ?? harness,
