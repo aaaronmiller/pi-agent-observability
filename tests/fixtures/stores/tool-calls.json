@@ -1,0 +1,24 @@
+{
+  "session": "session-1",
+  "events": [
+    {"session_id":"session-1","source":"harness-a","machine_id":"machine-a","name":"tool.end","seq":1,"occurred_at":"2026-11-27T10:00:05.000Z","payload":{"tool_call_id":"t1","tool_name":"Read","tool_outcome":"succeeded"}},
+    {"session_id":"session-1","source":"harness-a","machine_id":"machine-a","name":"tool.end","seq":2,"occurred_at":"2026-11-27T10:00:40.000Z","payload":{"tool_call_id":"t2","tool_name":"Read","tool_outcome":"failed","failure_type":"not_found"}},
+    {"session_id":"session-1","source":"harness-a","machine_id":"machine-a","name":"tool.end","seq":3,"occurred_at":"2026-11-27T10:01:10.000Z","payload":{"tool_call_id":"t3","tool_name":"Bash","tool_outcome":"failed","failure_type":"timeout"}},
+    {"session_id":"session-1","source":"harness-a","machine_id":"machine-a","name":"tool.end","seq":4,"occurred_at":"2026-11-27T10:01:20.000Z","payload":{"tool_call_id":"t4","tool_name":"Bash","tool_outcome":"failed","failure_type":"timeout"}},
+    {"session_id":"session-1","source":"harness-a","machine_id":"machine-a","name":"tool.end","seq":5,"occurred_at":"2026-11-27T10:01:50.000Z","payload":{"tool_call_id":"t5","tool_name":"Edit","tool_outcome":"unknown"}},
+    {"session_id":"session-1","source":"harness-a","machine_id":"machine-a","name":"tool.end","seq":6,"occurred_at":"2026-11-27T10:04:00.000Z","payload":{"tool_call_id":"t6","tool_name":"Read","tool_outcome":"succeeded"}},
+    {"session_id":"session-2","source":"harness-a","machine_id":"machine-a","name":"tool.end","seq":7,"occurred_at":"2026-11-27T10:00:30.000Z","payload":{"tool_call_id":"t7","tool_name":"Read","tool_outcome":"failed","failure_type":"not_found"}}
+  ],
+  "expected_session_1": {
+    "total": 6,
+    "per_minute": [["2026-11-27T10:00",2],["2026-11-27T10:01",3],["2026-11-27T10:04",1]],
+    "failures_by_type": {"not_found":1,"timeout":2},
+    "outcomes": {"succeeded":2,"failed":3,"unknown":1}
+  },
+  "expected_period_10_01": {
+    "total": 3,
+    "per_minute": [["2026-11-27T10:01",3]],
+    "failures_by_type": {"timeout":2},
+    "outcomes": {"succeeded":0,"failed":2,"unknown":1}
+  }
+}

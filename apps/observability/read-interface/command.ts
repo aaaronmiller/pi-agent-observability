@@ -24,7 +24,7 @@ export async function runReadCommand(argv: string[], opts: { now?: () => number;
     token, now: opts.now,
   });
   const params = new URLSearchParams();
-  for (const k of ["session", "task", "attempt"]) { const v = flag(k); if (v) params.set(k, v); }
+  for (const k of ["session", "task", "attempt", "from", "to"]) { const v = flag(k); if (v) params.set(k, v); }
   const res = svc.handle(new Request(`http://127.0.0.1/read/${encodeURIComponent(question ?? "")}?${params}`, { headers: { Authorization: `Bearer ${token}`, Host: "127.0.0.1" } }));
   const body = await res.text();
   try { store?.close(); } catch { /* closed already */ }

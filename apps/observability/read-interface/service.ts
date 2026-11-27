@@ -5,6 +5,7 @@
  */
 import { timingSafeEqual } from "node:crypto";
 import type { EventStore } from "../db.js";
+import { toolReport } from "./tool-calls.js";
 import { agentFiguresAnswer, alertsAnswer, callsAnswer, coverageAnswer, outcomesAnswer, sessionAnswer, stalledAnswer, utilizationAnswer, type Ctx } from "./answers.js";
 
 export const READ_INTERFACE_VERSION = "1";
@@ -38,7 +39,7 @@ export function createReadService(o: ReadServiceOptions) {
       if (!tokenOk(bearer, o.token)) return json({ error: "unauthorized" }, 401);
       if (url.searchParams.has("token")) return json({ error: "a token in the address is refused; use the request header" }, 400);
       const q = url.pathname.replace(/^\/read\//, "");
-      if (!url.pathname.startsWith("/read/") || !["session", "agent-figures", "alerts", "coverage", "calls", "utilization", "outcomes", "stalled"].includes(q)) return json({ error: "unknown question" }, 404);
+      if (!url.pathname.startsWith("/read/") || !["session", "agent-figures", "alerts", "coverage", "calls", "utilization", "outcomes", "stalled", "tool-calls"].includes(q)) return json({ error: "unknown question" }, 404);
       const base = { interface_version: READ_INTERFACE_VERSION, question: q, answered_at: new Date(now()).toISOString() };
       let store: EventStore;
       try { store = o.store(); } catch (e) {
@@ -53,6 +54,7 @@ export function createReadService(o: ReadServiceOptions) {
           case "utilization": return json({ ...base, ...utilizationAnswer(store, ctx) });
           case "outcomes": return json({ ...base, ...outcomesAnswer(store, ctx) });
           case "stalled": return json({ ...base, ...stalledAnswer(store) });
+          case "tool-calls": return json({ ...base, ...toolReport(store, { session: s || undefined, from: url.searchParams.get("from") ?? undefined, to: url.searchParams.get("to") ?? undefined }) });
           case "alerts": return json({ ...base, ...alertsAnswer(store) });
           case "coverage": return json({ ...base, ...coverageAnswer(store, ctx) });
           default: return json({ ...base, ...callsAnswer(store, { session: s || undefined, task: url.searchParams.get("task") ?? undefined, attempt: url.searchParams.get("attempt") ?? undefined }, ctx) });
