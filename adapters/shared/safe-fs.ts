@@ -110,18 +110,61 @@ export function tightenOwnerDir(dir: string): void {
   ensureOwnerDir(dir);
 }
 
-export interface LockOptions { staleMs?: number; /** test hook: runs after a lock is judged stale and before it is removed */ beforeBreak?: () => void }
+export interface LockOptions { staleMs?: number; /** test hook: runs after a lock is judged stale and before it is removed */ beforeBreak?: () => void; }
+
+const OWNER_FILE = "owner";
+
+/** The start time of a process on systems that expose it (so a reused process number is not mistaken for the holder); null elsewhere. */
+function processStart(pid: number): string | null {
+  try {
+    const stat = readFileNoFollow(`/proc/${pid}/stat`, 4096);
+    if (stat === null) return null;
+    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? null; // field 22 overall
+  } catch { return null; }
+}
+
+type Owner = { pid: number; start: string | null; token: string };
+
+function readOwner(lock: string): Owner | null {
+  try {
+    const text = readFileNoFollow(join(lock, OWNER_FILE), 512);
+    if (!text) return null;
+    const [pid, start, token] = text.trim().split(" ");
+    if (!/^\d+$/.test(pid ?? "") || !token) return null;
+    return { pid: Number(pid), start: start === "-" ? null : start, token };
+  } catch { return null; }
+}
+
+/** True when the process that took the lock still runs (the same process, not a later one with the same number). */
+function holderAlive(o: Owner): boolean {
+  try { process.kill(o.pid, 0); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ESRCH") return false; /* EPERM: it exists */ }
+  const now = processStart(o.pid);
+  if (o.start !== null && now !== null && now !== o.start) return false;
+  return true;
+}
+
+function removeLock(lock: string): void {
+  try { unlinkSync(join(lock, OWNER_FILE)); } catch { /* none or gone */ }
+  rmdirSync(lock);
+}
 
 /**
- * Breaks a stale lock so that two processes can never both believe they broke it. Breaking is itself
- * guarded by an exclusive claim folder; the staleness is judged again under the claim, so a fresh lock
- * taken by another process after this one first looked is never removed. Returns true when the caller
- * should try to take the lock again at once.
+ * Breaks a stale lock so that two processes can never both believe they broke it. A lock is stale when it is old
+ * and its holder is gone; a lock whose holder process is alive is never broken. Breaking is itself guarded by an
+ * exclusive claim folder; the judgement is made again under the claim, so a fresh lock taken by another process
+ * after this one first looked is never removed. Returns true when the caller should try to take the lock again at once.
  */
 function breakStale(lock: string, staleMs: number, opts: LockOptions): boolean {
-  let stale = false;
-  try { stale = Date.now() - statSync(lock).mtimeMs > staleMs; } catch { return true; } // gone meanwhile
-  if (!stale) return false;
+  const judge = (): "gone" | "stale" | "held" => {
+    let old = false;
+    try { old = Date.now() - statSync(lock).mtimeMs > staleMs; } catch { return "gone"; }
+    if (!old) return "held";
+    const owner = readOwner(lock);
+    return owner && holderAlive(owner) ? "held" : "stale"; // no owner file: the lock is being made, or is from before owners were kept; age decides
+  };
+  const first = judge();
+  if (first === "gone") return true;
+  if (first === "held") return false;
   const claim = `${lock}.break`;
   try { mkdirSync(claim, { mode: 0o700 }); } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
@@ -131,23 +174,34 @@ function breakStale(lock: string, staleMs: number, opts: LockOptions): boolean {
   }
   try {
     opts.beforeBreak?.();
-    try { if (Date.now() - statSync(lock).mtimeMs > staleMs) rmdirSync(lock); } catch { /* gone or taken */ }
+    if (judge() === "stale") { try { removeLock(lock); } catch { /* gone or taken */ } }
   } finally { try { rmdirSync(claim); } catch { /* already gone */ } }
   return true;
 }
 
-/** A short exclusive lock on a folder, for processes that run side by side. */
+/** A short exclusive lock on a folder, for processes that run side by side. Each lock names its owner; only the owner removes it. */
 export function withLock<T>(dir: string, f: () => T, waitMs = 3000, opts: LockOptions = {}): T {
   const lock = join(dir, ".lock");
   const staleMs = opts.staleMs ?? 10_000;
   const until = Date.now() + waitMs;
+  const token = randomBytes(12).toString("hex");
   for (;;) {
-    try { mkdirSync(lock, { mode: 0o700 }); break; } catch (e) {
+    try {
+      mkdirSync(lock, { mode: 0o700 });
+      try {
+        const fd = openSync(join(lock, OWNER_FILE), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW, 0o600);
+        try { writeSync(fd, `${process.pid} ${processStart(process.pid) ?? "-"} ${token}\n`); } finally { closeSync(fd); }
+      } catch (e) { try { removeLock(lock); } catch { /* gone */ } throw e; }
+      break;
+    } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
       if (breakStale(lock, staleMs, opts)) continue;
       if (Date.now() > until) throw new Error("state lock busy");
       Bun.sleepSync(5);
     }
   }
-  try { return f(); } finally { try { rmdirSync(lock); } catch { /* already gone */ } }
+  try { return f(); } finally {
+    // Only the owner removes the lock: one that was broken and retaken meanwhile belongs to someone else now.
+    if (readOwner(lock)?.token === token) { try { removeLock(lock); } catch { /* already gone */ } }
+  }
 }

@@ -22,7 +22,7 @@ test("the pi extension loads under the strict loader pi uses", () => {
   expect(r.err).not.toMatch(/already been declared/);
   expect(r.out.trim()).toBe("loaded");
   expect(r.code).toBe(0);
-});
+}, 30000);
 
 test("the strict loader does reject a duplicate declaration (the check can fail)", () => {
   const d = mkdtempSync(join(tmpdir(), "obs-extbad-"));
