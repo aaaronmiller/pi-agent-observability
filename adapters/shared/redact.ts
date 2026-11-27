@@ -4,8 +4,18 @@
  */
 export const REDACTED = "[redacted]";
 
-// `token` only as a whole word at the end of a name: `total_tokens` is a count, not a credential.
-const KEY_NAMES = /(pass(word|wd)?|secret|(^|[_-])token$|api[_-]?key|auth(orization)?|credential|private[_-]?key|cookie)/i;
+// Any name holding one of these is a credential holder, whatever the value type. `token` is handled
+// apart (TOKEN_NAME) because `total_tokens` and friends are counts, not credentials.
+const KEY_NAMES = /(pass(word|wd)?|secret|api[_-]?key|apikey|auth(orization)?|credential|private[_-]?key|cookie)/i;
+const TOKEN_NAME = /token/i;
+// A count of tokens: plural name, or a count/limit word next to token. Kept only when the value is a number.
+const TOKEN_COUNT_NAME = /(tokens|token[_-]?(count|limit|usage|budget|total|used))$/i;
+
+function isSecretKey(k: string, x: unknown): boolean {
+  if (KEY_NAMES.test(k)) return true;
+  if (!TOKEN_NAME.test(k)) return false;
+  return !(typeof x === "number" && TOKEN_COUNT_NAME.test(k));
+}
 
 const TEXT_PATTERNS: RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE\s+KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE\s+KEY-----|$)/g,
@@ -23,9 +33,10 @@ const TEXT_PATTERNS: RegExp[] = [
 ];
 
 // A person's home folder is private: the user name in a path is removed.
-const HOME_PATHS = /(?:\/home|\/Users)\/[^\/\s"'\\]+|[A-Za-z]:\\Users\\[^\\\s"']+/g;
+const HOME_PATHS = /(?:\/home|\/Users)\/[^\/\s"'`\\\])}>,;]+|[A-Za-z]:[\\\/]Users[\\\/][^\\\/\s"'`\])}>,;]+/gi;
 
 export function redactText(s: string): string {
+  if (typeof s !== "string") return String(s);
   let out = s.replace(HOME_PATHS, "<home>");
   for (const p of TEXT_PATTERNS) out = out.replace(p, REDACTED);
   return out;
@@ -38,10 +49,14 @@ export function redactValue(v: unknown, depth = 0, seen: WeakSet<object> = new W
   if (seen.has(v as object)) return "[cycle]";
   seen.add(v as object);
   if (Array.isArray(v)) return v.map((x) => redactValue(x, depth + 1, seen));
+  if (v instanceof Error) return redactText(`${v.name}: ${v.message}`);
+  if (v instanceof Map) return redactValue(Object.fromEntries([...v].map(([k, x]) => [String(k), x])), depth + 1, seen);
+  if (v instanceof Set) return redactValue([...v], depth + 1, seen);
   const out: Record<string, unknown> = {};
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
     if (k === "__proto__") continue;
-    out[k] = KEY_NAMES.test(k) && x !== null && typeof x !== "object" ? REDACTED : redactValue(x, depth + 1, seen);
+    // names are scanned too: a map keyed by a credential must not carry it
+    out[redactText(k)] = isSecretKey(k, x) ? REDACTED : redactValue(x, depth + 1, seen);
   }
   return out;
 }
