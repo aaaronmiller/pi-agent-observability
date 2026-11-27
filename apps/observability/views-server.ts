@@ -7,6 +7,8 @@
  */
 import { join, resolve, sep } from "node:path";
 import { hostAllowed, originAllowed } from "./access.js";
+import { createGate, LimitError, limitResponse, limitsFromEnv, readBodyLimited, type Limits } from "./limits.js";
+import { MAX_REQUEST_BYTES } from "../../shared/types.js";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -37,11 +39,17 @@ function staticFile(pathname: string): Response {
   return new Response("not found", { status: 404 });
 }
 
-export function createViewsServer(o: { eventsUrl: string; loopbackOnly?: boolean }) {
+export function createViewsServer(o: { eventsUrl: string; loopbackOnly?: boolean; limits?: Partial<Limits> }) {
+  const limits: Limits = { ...limitsFromEnv(process.env, MAX_REQUEST_BYTES), ...o.limits };
+  const gate = createGate(limits);
   const loopbackOnly = o.loopbackOnly ?? true;
   const events = o.eventsUrl.replace(/\/+$/, "");
   return {
-    async fetch(req: Request): Promise<Response> { return secure(await handle(req)); },
+    async fetch(req: Request, server?: { requestIP(r: Request): { address: string } | null }): Promise<Response> {
+      const release = gate.enter(server?.requestIP(req)?.address ?? "unknown");
+      if (!release) return secure(limitResponse(503));
+      try { return secure(await handle(req)); } catch (e) { return secure(e instanceof LimitError ? limitResponse(e.status) : new Response("{}", { status: 500 })); } finally { release(); }
+    },
   };
   async function handle(req: Request): Promise<Response> {
       const url = new URL(req.url);
@@ -55,8 +63,10 @@ export function createViewsServer(o: { eventsUrl: string; loopbackOnly?: boolean
       }
       const headers = new Headers();
       for (const h of PASS_HEADERS) { const v = req.headers.get(h); if (v) headers.set(h, v); }
+      // The body is read under the byte limit and the deadline before anything is forwarded; a refusal here is its own answer, not "unavailable".
+      const body = req.method === "GET" || req.method === "HEAD" ? undefined : await readBodyLimited(req, limits);
       try {
-        const up = await fetch(events + url.pathname + url.search, { method: req.method, headers, body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(), redirect: "manual" });
+        const up = await fetch(events + url.pathname + url.search, { method: req.method, headers, body, redirect: "manual" });
         const out = new Headers(up.headers);
         out.delete("content-encoding"); out.delete("content-length");
         return new Response(up.body, { status: up.status, headers: out });
@@ -70,6 +80,6 @@ if (import.meta.main) {
   const port = parseInt(process.env.OBS_VIEWS_PORT ?? "43191", 10);
   const host = process.env.OBS_VIEWS_HOST ?? "127.0.0.1";
   const events = process.env.OBS_EVENTS_URL ?? "http://127.0.0.1:43190";
-  Bun.serve({ port, hostname: host, fetch: createViewsServer({ eventsUrl: events, loopbackOnly: ["127.0.0.1", "::1", "localhost"].includes(host) }).fetch, idleTimeout: 0 });
+  Bun.serve({ port, hostname: host, fetch: createViewsServer({ eventsUrl: events, loopbackOnly: ["127.0.0.1", "::1", "localhost"].includes(host) }).fetch, idleTimeout: 60 });
   console.log(`  views part on http://${host}:${port}/  (events part at ${events})`);
 }

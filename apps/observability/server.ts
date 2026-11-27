@@ -26,6 +26,7 @@ import { WatchdogRunner } from "./watchdog/runner.js";
 import { allRules } from "./watchdog/rules.js";
 import { deliverAlerts } from "./watchdog/deliver.js";
 import { MAX_BATCH } from "../../shared/envelope.js";
+import { createGate, LimitError, limitResponse, limitsFromEnv, readBodyLimited } from "./limits.js";
 
 // ─── Config ─────────────────────────────────────────────────────────────────
 
@@ -182,17 +183,12 @@ function scrubLegacy(evt: any): void {
 
 // ─── Request body reader with size cap ─────────────────────────────────────
 
-async function readBody(req: Request): Promise<string> {
-  const len = parseInt(req.headers.get("content-length") ?? "0", 10);
-  if (len > MAX_REQUEST_BYTES) {
-    throw new Error("Payload too large");
-  }
-  const text = await req.text();
-  // A chunked body declares no length; check what actually arrived.
-  if (Buffer.byteLength(text) > MAX_REQUEST_BYTES) throw new Error("Payload too large");
-  return text;
-}
+const LIMITS = limitsFromEnv(process.env, MAX_REQUEST_BYTES);
+const gate = createGate(LIMITS);
 
+async function readBody(req: Request): Promise<string> {
+  return new TextDecoder().decode(await readBodyLimited(req, LIMITS));
+}
 
 // ─── Routing helpers ────────────────────────────────────────────────────────
 
@@ -279,7 +275,7 @@ async function handle(req: Request): Promise<Response> {
     try {
       bodyText = await readBody(req);
     } catch (err: any) {
-      return jsonResponse({ error: err.message }, 413);
+      return err instanceof LimitError ? limitResponse(err.status) : jsonResponse({ error: "invalid request" }, 400);
     }
 
     let parsed: unknown;
@@ -484,8 +480,8 @@ async function handle(req: Request): Promise<Response> {
     try {
       parsed = JSON.parse(await readBody(req));
     } catch (err: any) {
-      return jsonResponse({ error: err.message === "Payload too large" ? err.message : "invalid JSON" },
-        err.message === "Payload too large" ? 413 : 400);
+      if (err instanceof LimitError) return limitResponse(err.status);
+      return jsonResponse({ error: "invalid JSON" }, 400);
     }
     if (!parsed || !Array.isArray(parsed.projects) || typeof parsed.generatedAt !== "string" ||
         parsed.projects.some((p: any) => !p || typeof p.name !== "string")) {
@@ -544,8 +540,12 @@ async function handle(req: Request): Promise<Response> {
 Bun.serve({
   port: PORT,
   hostname: HOST,
-  fetch: async (req) => {
-    const r = await handle(req);
+  idleTimeout: 30,
+  fetch: async (req, server) => {
+    const release = gate.enter(server.requestIP(req)?.address ?? "unknown");
+    if (!release) return limitResponse(503);
+    let r: Response;
+    try { r = await handle(req); } catch (err) { r = err instanceof LimitError ? limitResponse(err.status) : jsonResponse({ error: "internal error" }, 500); } finally { release(); }
     try { r.headers.set("x-content-type-options", "nosniff"); } catch { /* a response whose headers are fixed already carries its own */ }
     return r;
   },
