@@ -12,6 +12,8 @@ export type Reading<T = number | string | null> = {
   last_known_value?: T | null;
   /** When the last known value was observed; set with `stale`, so it is never read as current. */
   last_known_at?: string;
+  /** Why a value is unavailable, when the reader knows. */
+  reason?: string;
 };
 
 export function makeReading<T = number | string | null>(r: Reading<T>): Reading<T> {

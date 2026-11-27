@@ -1,0 +1,4 @@
+[
+  {"call_id":"gw-1","requested_model":"model-a","requested_effort":"high","served_model":"model-a","served_effort":"high","provider":"provider-a","status":"ok","latency_ms":820,"tokens":{"input":100,"output":40},"cost":0.002,"at":"2026-11-27T10:00:00.000Z"},
+  {"call_id":"gw-2","requested_model":"model-a","requested_effort":"high","served_model":"model-b","served_effort":"medium","provider":"provider-b","status":"error","latency_ms":300,"tokens":{"input":10,"output":0},"cost":0,"at":"2026-11-27T10:00:05.000Z"}
+]
