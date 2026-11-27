@@ -560,3 +560,29 @@ export function deriveSession(events: StoredEvent[], sessionId: string): Session
     header_seen: latest((e) => (e.payload as any).header_state),
   };
 }
+
+export type ToolCallRecord = {
+  session_id: string; tool_call_id: string; tool_name: string; started_at: string | "unavailable";
+  ended_at: string | "unavailable"; outcome: "succeeded" | "failed" | "unknown"; failure_type: string | null;
+};
+
+/** The Tool call records of one session, derived from its tool.start and tool.end events; no argument or result body is carried (REQ-012). */
+export function toolCallRecords(events: StoredEvent[], sessionId: string): ToolCallRecord[] {
+  const by = new Map<string, ToolCallRecord>();
+  const ordered = events.filter((e) => e.session_id === sessionId && (e.name === "tool.start" || e.name === "tool.end"))
+    .sort((a, b) => a.occurred_at.localeCompare(b.occurred_at) || a.seq - b.seq);
+  for (const e of ordered) {
+    const p = e.payload as any;
+    const id = typeof p.tool_call_id === "string" ? p.tool_call_id : `${e.producer_id}:${e.producer_epoch}:${e.seq}`;
+    const rec = by.get(id) ?? { session_id: sessionId, tool_call_id: id, tool_name: "", started_at: "unavailable", ended_at: "unavailable", outcome: "unknown", failure_type: null } as ToolCallRecord;
+    if (typeof p.tool_name === "string" && p.tool_name) rec.tool_name = p.tool_name;
+    if (e.name === "tool.start") rec.started_at = e.occurred_at;
+    else {
+      rec.ended_at = e.occurred_at;
+      rec.outcome = p.tool_outcome === "succeeded" || p.tool_outcome === "failed" ? p.tool_outcome : "unknown";
+      rec.failure_type = rec.outcome === "failed" ? (typeof p.failure_type === "string" && p.failure_type ? p.failure_type : "error") : null;
+    }
+    by.set(id, rec);
+  }
+  return [...by.values()];
+}

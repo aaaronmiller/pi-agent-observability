@@ -112,6 +112,8 @@ export interface AssistantMessagePayload {
   generation_ms?: number;
   /** usage.output / (generation_ms / 1000), int-rounded. Missing on non-streaming turns. */
   output_tps?: number;
+  /** The speed as a Reading: `unavailable` below the short generation time (REQ-172). */
+  tokens_per_second?: { value: number | null; state: string; source: string; observed_at: string; subject: string; measure: string; reason?: string };
   turn_index?: number;
 }
 

@@ -40,6 +40,7 @@ export function toEnvelopeForm(e: LegacyEvent, harness: string): Record<string, 
   let payload: Record<string, unknown> = e.payload && typeof e.payload === "object" ? { ...e.payload } : { value: e.payload };
   if (e.type === "session_start") payload.session_class = e.session_class ?? "unavailable";
   if (e.type === "tool_result") payload.tool_outcome = payload.is_error === true ? "failed" : payload.is_error === false ? "succeeded" : "unknown";
+  if (e.type === "tool_result" && payload.tool_outcome === "failed" && typeof payload.failure_type !== "string") payload.failure_type = "error";
   if (e.type === "session_shutdown" && payload.outcome === undefined && typeof payload.reason === "string") payload.outcome = payload.reason === "quit" ? "ended" : payload.reason;
   if (e.provider) payload.provider ??= e.provider;
   if (e.model) payload.model ??= e.model;

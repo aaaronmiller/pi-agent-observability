@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
+import { tokensPerSecond } from "../adapters/shared/speed.ts";
 import * as path from "node:path";
 import { SeqSource } from "../adapters/shared/producer-state.ts";
 import { machineIdOrUnavailable } from "../adapters/shared/machine-id.ts";
@@ -585,6 +586,7 @@ export default function (pi: ExtensionAPI) {
       prefill_ms,
       generation_ms,
       output_tps,
+      tokens_per_second: tokensPerSecond(usage.output, generation_ms, new Date(endTs).toISOString(), sessionInfo.sessionId),
       turn_index: activeTurnIndex,
     };
 
