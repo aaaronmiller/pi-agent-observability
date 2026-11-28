@@ -52,12 +52,12 @@ export function runReplay(io: ReplayIO): number {
  * stream budget is not read out of the store: its row comes back with `payload_json` null (the replay sends it as a skipped frame).
  */
 const REPLAY_SQL = `
-  SELECT rowid AS rid, event_id, session_id, seq, ts, type, pool, tags_json, provider, model,
+  SELECT id AS rid, event_id, session_id, seq, ts, type, pool, tags_json, provider, model,
          CASE WHEN length(CAST(payload_json AS BLOB)) > $cap THEN NULL ELSE payload_json END AS payload_json
   FROM events
-  WHERE rowid > $last AND ($pool IS NULL OR pool = $pool) AND ($session IS NULL OR session_id = $session)
+  WHERE id > $last AND ($pool IS NULL OR pool = $pool) AND ($session IS NULL OR session_id = $session)
     AND ($tag IS NULL OR EXISTS (SELECT 1 FROM json_each(tags_json) WHERE value = $tag))
-  ORDER BY rowid ASC
+  ORDER BY id ASC
   LIMIT $limit`;
 
 export function* replayRows(db: Database, p: { last: number; pool?: string; session?: string; tag?: string; limit: number; queueBytes: number }): Generator<any> {

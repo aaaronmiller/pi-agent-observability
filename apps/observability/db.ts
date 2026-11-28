@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 
 CREATE TABLE IF NOT EXISTS events (
-  event_id     TEXT PRIMARY KEY,
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_id     TEXT NOT NULL UNIQUE,
   session_id   TEXT NOT NULL,
   seq          INTEGER NOT NULL,
   ts           TEXT NOT NULL,
@@ -47,6 +48,8 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_events_session_seq ON events(session_id, seq);
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
 CREATE INDEX IF NOT EXISTS idx_events_pool ON events(pool);
+CREATE INDEX IF NOT EXISTS idx_events_pool_id ON events(pool, id);
+CREATE INDEX IF NOT EXISTS idx_events_session_id ON events(session_id, id);
 CREATE INDEX IF NOT EXISTS idx_events_type ON events(type);
 `;
 
@@ -77,8 +80,34 @@ export function createDb(path: string): Database {
   if (real) chmodSync(path, 0o600); // and is itself owner-only; the journal files take the same mode
   db.run("PRAGMA journal_mode = WAL");
   db.run("PRAGMA busy_timeout = 5000");
+  migrateEventIds(db);
   db.run(SCHEMA);
   return db;
+}
+
+/**
+ * The id a stream frame carries is the `id` column of the event table, an INTEGER PRIMARY KEY AUTOINCREMENT: it only grows and is never
+ * handed out twice, and VACUUM leaves it alone. The older table had a text key, so its ids were the implicit rowid, which VACUUM may
+ * renumber and which is reused when the newest rows are deleted. A store of that kind is rebuilt in one transaction with every event
+ * keeping the rowid it had as its id (the sequence then starts past the largest), so a client's Last-Event-ID stays valid.
+ */
+function migrateEventIds(db: Database): void {
+  const cols = db.query("PRAGMA table_info(events)").all() as Array<{ name: string }>;
+  if (cols.length === 0 || cols.some((c) => c.name === "id")) return;
+  db.run("BEGIN IMMEDIATE");
+  try {
+    db.run("ALTER TABLE events RENAME TO events_old");
+    db.run("DROP INDEX IF EXISTS idx_events_session_seq");
+    for (const i of ["idx_events_ts", "idx_events_pool", "idx_events_type"]) db.run(`DROP INDEX IF EXISTS ${i}`);
+    db.run(SCHEMA); // creates the new events table and every index (the other tables already exist)
+    db.run(`INSERT INTO events (id, event_id, session_id, seq, ts, type, pool, tags_json, payload_json, provider, model)
+            SELECT rowid, event_id, session_id, seq, ts, type, pool, tags_json, payload_json, provider, model FROM events_old ORDER BY rowid`);
+    db.run("DROP TABLE events_old");
+    db.run("COMMIT");
+  } catch (e) {
+    try { db.run("ROLLBACK"); } catch { /* nothing open */ }
+    throw e;
+  }
 }
 
 export function prepare(db: Database): PreparedQueries {
