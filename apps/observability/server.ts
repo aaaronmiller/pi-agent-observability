@@ -108,11 +108,16 @@ const envInt = (v: string | undefined, d: number) => { const x = Number(v); retu
  * How long a stream closed for not keeping up is held: its slot is kept, and its socket may sit idle (the runtime's per-request idle
  * timer is set to the same figure) before the server drops it. Stated bounds: a client that reads again within this time gets every
  * queued byte (up to a whole budget) and the closing frame; a socket that never reads is ended by the server within about this time.
+ * At least 1 s (a fraction such as 0.5 would otherwise floor to 0, give the slot back at once and turn the idle timer off) and at most
+ * 255 s: the runtime refuses a longer per-request idle time, and a timer past about 24 days fires at once (the slot back at once).
  * The default is 10 s: a whole 4 MB budget is more than the kernel socket buffer holds, so the rest of it, and the closing frame,
  * wait inside the server for the client; 3 s cut such a client off mid-frame in half of the runs.
  */
-// At most 255 s: the runtime refuses a longer per-request idle time, and a timer past about 24 days fires at once (which would give the slot back at once).
-const CLOSED_STREAM_IDLE_S = Math.min(envInt(process.env.OBS_CLOSED_STREAM_IDLE_S, 10), 255);
+function closedHoldSeconds(raw: string | undefined): number {
+  const x = Number(raw);
+  return !Number.isFinite(x) || x <= 0 ? 10 : Math.min(255, Math.max(1, Math.ceil(x)));
+}
+const CLOSED_STREAM_IDLE_S = closedHoldSeconds(process.env.OBS_CLOSED_STREAM_IDLE_S);
 let httpServer: { timeout(req: Request, seconds: number): void } | null = null;
 const MAX_STREAMS = envInt(process.env.OBS_MAX_STREAMS, 32);
 const MAX_STREAMS_PER_TOKEN = envInt(process.env.OBS_MAX_STREAMS_PER_TOKEN, 8);
