@@ -117,6 +117,8 @@ const CLOSED_STREAM_IDLE_S = closedHoldSeconds(process.env.OBS_CLOSED_STREAM_IDL
 let httpServer: { timeout(req: Request, seconds: number): void } | null = null;
 const MAX_STREAMS = envInt(process.env.OBS_MAX_STREAMS, 32);
 const MAX_STREAMS_PER_TOKEN = envInt(process.env.OBS_MAX_STREAMS_PER_TOKEN, 8);
+/** Most lingering streams closed at the end of a replay round that one credential may have: four times its cap, never more than half the total cap. */
+const CATCH_UP_LINGER_MAX = Math.max(1, Math.min(4 * MAX_STREAMS_PER_TOKEN, Math.floor(MAX_STREAMS / 2)));
 // The server hands a stream's bytes to the runtime's own send buffer, which it does not let us measure or bound, so the
 // bound is on what one stream may be given: at most STREAM_QUEUE_BYTES in each STREAM_WINDOW_MS. A stream over that
 // (a reader that does not keep up, or a flood) gets a closing frame and is closed; nothing more is buffered for it.
@@ -655,9 +657,11 @@ async function handle(req: Request, client = "unknown"): Promise<Response> {
 
     // Over a cap: refused with the fixed busy answer. A stream also holds one in-flight slot for its whole life.
     const credential = credentialKey(req);
-    let mineCount = 0;
-    for (const sub of subscribers.values()) if (sub.credential === credential && !sub.catchUp) mineCount++;
-    if (subscribers.size >= MAX_STREAMS || mineCount >= MAX_STREAMS_PER_TOKEN) return limitResponse(503);
+    let mineCount = 0, mineCatchUp = 0;
+    for (const sub of subscribers.values()) if (sub.credential === credential) { if (sub.catchUp) mineCatchUp++; else mineCount++; }
+    // Streams closed at the end of a replay round do not count toward the per-credential cap, but they are bounded on their own: one credential
+    // may have at most CATCH_UP_LINGER_MAX of them lingering (they expire after CLOSED_STREAM_IDLE_S), and they count in the total cap.
+    if (subscribers.size >= MAX_STREAMS || mineCount >= MAX_STREAMS_PER_TOKEN || mineCatchUp >= CATCH_UP_LINGER_MAX) return limitResponse(503);
     // Streams live long, so they have their own budget (the caps above) and never hold a slot of the request gate:
     // a full set of streams cannot refuse or delay an emit or an ordinary read.
     const release = null;

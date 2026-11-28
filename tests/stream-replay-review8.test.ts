@@ -146,3 +146,21 @@ test("finding 4: open streams still count toward the per-credential cap", async 
   expect(await s.status("?session_id=s-f4b")).toBe(503);
   for (const c of ctls) c.abort();
 }, 30000);
+
+test("finding 4 (security): a flood of replay-closing reconnects from one credential is still bounded, and Last-Event-ID alone grants nothing", async () => {
+  const s = await start({ OBS_MAX_STREAMS_PER_TOKEN: "2", OBS_STREAM_QUEUE_BYTES: "20000", OBS_CLOSED_STREAM_IDLE_S: "30" });
+  await s.post("s-f4c", 30, { filler: WORDS(3000) }); // every replay from id 0 is cut at the 20 KB budget
+  let served = 0, refused = 0;
+  for (let i = 0; i < 14; i++) {
+    const fs = await s.read("?session_id=s-f4c", { "last-event-id": "0" }, (f) => closed(f), 2000);
+    if (fs.some((f) => f.event === "hello")) served++; else refused++;
+  }
+  expect(served, "bounded at four times the per-credential cap (8 here), lingering for the whole hold").toBe(8);
+  expect(refused).toBe(6);
+  // Last-Event-ID that does not end a round is no allowance: open streams with it still count toward the cap of 2
+  const s2 = await start({ OBS_MAX_STREAMS_PER_TOKEN: "2" });
+  const ctls = [new AbortController(), new AbortController()];
+  for (const c of ctls) { const r = await fetch(`${s2.base}/events/stream`, { headers: { authorization: `Bearer ${TOKEN}`, "last-event-id": "0" }, signal: c.signal }); expect(r.status).toBe(200); }
+  expect(await s2.status("", { "last-event-id": "0" })).toBe(503);
+  for (const c of ctls) c.abort();
+}, 90000);
