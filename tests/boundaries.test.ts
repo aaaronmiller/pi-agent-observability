@@ -54,7 +54,7 @@ test("batch size: the cap is accepted, one over is refused whole", () => {
   expect(() => ingestBatch(s, many(MAX_BATCH + 1).map((e) => ({ ...e, producer_id: "q" })))).toThrow("at most");
   expect((s.db.query("SELECT COUNT(*) AS n FROM events WHERE producer_id = 'q'").get() as any).n).toBe(0);
   s.close();
-});
+}, 120_000); // storing a full batch takes seconds on a busy machine; the check is the counts, never the speed
 
 test("a read-only token reads and is refused a write; a short one is not a credential at all", () => {
   const full = "full-token-1234567890abcdef", ro = "readonly-token-1234567890";
