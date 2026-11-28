@@ -2,7 +2,7 @@
  * Owner-only local state helpers: folders at mode 0700, files at mode 0600, atomic replacement,
  * and a refusal to follow a link anywhere on the way. Used by every module that keeps local state.
  */
-import { closeSync, constants, chmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, renameSync, rmdirSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, constants, chmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmdirSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 
@@ -133,8 +133,8 @@ const OWNER_FILE = "owner";
 /** The start time of a process on systems that expose it (so a reused process number is not mistaken for the holder); null elsewhere. */
 function processStart(pid: number): string | null {
   try {
-    const stat = readFileNoFollow(`/proc/${pid}/stat`, 4096);
-    if (stat === null) return null;
+    // A /proc file reports a size of zero, so a size-driven read sees nothing: it is read to the end here (the kernel's own file, not a link to follow).
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
     return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? null; // field 22 overall
   } catch { return null; }
 }
