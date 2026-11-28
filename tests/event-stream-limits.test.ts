@@ -128,7 +128,7 @@ test("a stream given more than its budget is closed with a clear frame and nothi
   slow.resume();
   const endedFirst = await Promise.race([slow.ended, Bun.sleep(30_000).then(() => false)]);
   if (probe) clearInterval(probe);
-  expect(endedFirst).toBe(true); // closed by the server (after its 3 s idle limit)
+  expect(endedFirst).toBe(true); // ended by the server: the response is ended in the same call as the closing frame (this client resumed at once)
   expect(slow.received()).toBeLessThan(600_000);        // got the budget, not the 9 MB
   expect(slow.text()).toContain("event: closed");        // and was told why
   await allSlotsFree();

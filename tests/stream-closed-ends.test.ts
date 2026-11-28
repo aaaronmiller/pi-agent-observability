@@ -36,7 +36,7 @@ test("an over-budget stream is told why and then ended by the server, for a clie
   // closing frame, not after the hold time (6 s here). A timer-based end would show as more than 3 s after the frame.
   await until(async () => text.includes("event: closed"), 20000);
   const seen = Date.now();
-  await until(async () => ended || text.includes("\r\n0\r\n\r\n"), 20000); // ended by the server, not by the client leaving
+  await until(async () => ended, 20000); // the socket itself ended by the server (not the chunk terminator, which comes with the frame, and not the client leaving)
   expect(Date.now() - seen).toBeLessThan(3000);
   s.destroy();
 }, 60000);
