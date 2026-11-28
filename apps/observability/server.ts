@@ -123,6 +123,42 @@ function credentialKey(req: Request): string {
   return createHash("sha256").update(raw).digest("hex").slice(0, 16);
 }
 
+/** Most stored events one reconnecting stream is replayed; past it (or past the stream budget) the stream is closed and the client reconnects with its last id. */
+const REPLAY_MAX_EVENTS = envInt(process.env.OBS_REPLAY_MAX_EVENTS, 5000);
+const replayQuery = db.query(`
+  SELECT rowid AS rid, event_id, session_id, seq, ts, type, pool, tags_json, payload_json, provider, model
+  FROM events
+  WHERE rowid > $last AND ($pool IS NULL OR pool = $pool) AND ($session IS NULL OR session_id = $session)
+  ORDER BY rowid ASC
+  LIMIT $limit`);
+
+/** A Last-Event-ID that is a whole number; anything else means no replay. */
+function parseLastEventId(raw: string | null): number | null {
+  if (raw === null || !/^\d{1,15}$/.test(raw.trim())) return null;
+  return Number(raw.trim());
+}
+
+/**
+ * Gives a reconnecting stream the stored events after `lastId` that match its filters, each with its id. It runs in the same turn that
+ * registers the stream, before any other event can be ingested, so a live event can neither be missed nor repeated. Replay is bounded by
+ * the stream budget and by REPLAY_MAX_EVENTS: past either the stream is closed with a closing frame, and the client's next reconnect,
+ * with the last id it received, carries on from there.
+ */
+function replayTo(sub: SSESubscriber, lastId: number) {
+  const rows = replayQuery.all({ $last: lastId, $pool: sub.pool ?? null, $session: sub.session_id ?? null, $limit: REPLAY_MAX_EVENTS + 1 } as any) as any[];
+  const enc = new TextEncoder();
+  let n = 0;
+  for (const row of rows) {
+    if (n >= REPLAY_MAX_EVENTS) { closeSubscriber(sub, "replay is larger than one stream carries; reconnect with the last id received"); return; }
+    const ev = rowToEvent(row);
+    if (sub.tag && !(ev.tags ?? []).includes(sub.tag)) continue;
+    const frame = `id: ${row.rid}\nevent: event\ndata: ${JSON.stringify(ev)}\n\n`;
+    if (sub.windowBytes + enc.encode(frame).byteLength > STREAM_QUEUE_BYTES) { closeSubscriber(sub, "replay is larger than one stream carries; reconnect with the last id received"); return; }
+    if (!pushSSE(sub, frame)) return;
+    n++;
+  }
+}
+
 function addSubscriber(
   controller: ReadableStreamDefaultController<Uint8Array>,
   credential: string,
@@ -189,9 +225,10 @@ function pushSSE(sub: SSESubscriber, data: string): boolean {
 }
 
 /** Broadcast an event to all SSE subscribers matching the event's pool/tags/session. */
-function broadcastEvent(event: ObsEvent) {
+function broadcastEvent(event: ObsEvent, rowId: number | bigint) {
   const payload = JSON.stringify(event);
-  const frame = `event: event\ndata: ${payload}\n\n`;
+  // The id is the event's row number in the store: it only grows, and a stream opened with Last-Event-ID replays from it.
+  const frame = `id: ${rowId}\nevent: event\ndata: ${payload}\n\n`;
   for (const sub of subscribers.values()) {
     if (sub.pool && sub.pool !== event.pool) continue;
     if (sub.tag && (!event.tags || !event.tags.includes(sub.tag))) continue;
@@ -245,7 +282,7 @@ function ingestEvent(event: ObsEvent): string | null {
   }
 
   if (isNew) {
-    broadcastEvent(event);
+    broadcastEvent(event, result.lastInsertRowid);
   }
 
   return isNew ? event.event_id : null;
@@ -605,6 +642,8 @@ async function handle(req: Request, client = "unknown"): Promise<Response> {
         // Initial hello
         const hello = JSON.stringify({ server: "pi-observability", version: VERSION });
         pushSSE(subscribers.get(subId)!, `retry: 5000\nevent: hello\ndata: ${hello}\n\n`);
+        const lastId = parseLastEventId(req.headers.get("last-event-id"));
+        if (lastId !== null) replayTo(subscribers.get(subId)!, lastId);
       },
       cancel() {
         if (subId !== undefined) { const sub = subscribers.get(subId); if (sub) sub.closed = true; removeSubscriber(subId); }
