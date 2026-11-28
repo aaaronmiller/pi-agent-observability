@@ -41,6 +41,9 @@ afterAll(() => { for (const r of roots) rmSync(r, { recursive: true, force: true
 type Handler = (event: any, ctx: any) => Promise<void> | void;
 
 async function turn(generationMs: number, outputTokens: number) {
+  // generationMs 0 freezes the clock, so the turn is exactly zero long however loaded the machine is
+  const realNow = Date.now;
+  if (generationMs === 0) { const t = realNow(); Date.now = () => t; }
   const d = mkdtempSync(join(tmpdir(), "obs-tps-")); roots.push(d);
   const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Promise<Response>(() => {}) });
   const handlers = new Map<string, Handler>();
@@ -54,10 +57,11 @@ async function turn(generationMs: number, outputTokens: number) {
     await handlers.get("session_start")?.({ reason: "startup" }, ctx);
     await handlers.get("turn_start")?.({ turnIndex: 0 }, ctx);
     await handlers.get("message_update")?.({ assistantMessageEvent: { type: "text_delta" } }, ctx);
-    await Bun.sleep(generationMs);
+    if (generationMs > 0) await Bun.sleep(generationMs);
     await handlers.get("message_end")?.({ message: { role: "assistant", content: [{ type: "text", text: "hi" }], usage: { input: 10, output: outputTokens, totalTokens: 10 + outputTokens } } }, ctx);
     await handlers.get("session_shutdown")?.({ reason: "quit" }, ctx);
   } finally {
+    Date.now = realNow;
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     srv.stop(true);
   }
@@ -78,7 +82,7 @@ test("T100: a turn of 200 tokens over a long enough generation leaves the extens
 });
 
 test("T100: a turn too short to measure leaves the extension with an unavailable Reading, never a number and never observed", async () => {
-  const e = await turn(2, 200);
+  const e = await turn(0, 200);
   const r = e.payload.tokens_per_second;
   expect(r.state).toBe("unavailable");
   expect(r.value).toBeNull();

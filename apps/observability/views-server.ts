@@ -6,7 +6,7 @@
  * Run: OBS_EVENTS_URL=http://127.0.0.1:43190 OBS_VIEWS_PORT=43191 bun run apps/observability/views-server.ts
  */
 import { join, resolve, sep } from "node:path";
-import { hostAllowed, originAllowed } from "./access.js";
+import { bindPolicy, hostAllowed, isLoopbackAddress, originAllowed } from "./access.js";
 import { createGate, LimitError, limitResponse, limitsFromEnv, readBodyLimited, type Limits } from "./limits.js";
 import { MAX_REQUEST_BYTES } from "../../shared/types.js";
 
@@ -80,6 +80,9 @@ if (import.meta.main) {
   const port = parseInt(process.env.OBS_VIEWS_PORT ?? "43191", 10);
   const host = process.env.OBS_VIEWS_HOST ?? "127.0.0.1";
   const events = process.env.OBS_EVENTS_URL ?? "http://127.0.0.1:43190";
-  Bun.serve({ port, hostname: host, fetch: createViewsServer({ eventsUrl: events, loopbackOnly: ["127.0.0.1", "::1", "localhost"].includes(host) }).fetch, idleTimeout: 60 });
+  // The same bind policy as the events part. The views part holds no token of its own; a configured one only has to exist and be long enough.
+  const bind = bindPolicy(host, process.env.OBS_AUTH_TOKEN || null);
+  if (!bind.ok) { console.error(`  refusing to start: ${bind.reason}`); process.exit(1); }
+  Bun.serve({ port, hostname: host, fetch: createViewsServer({ eventsUrl: events, loopbackOnly: isLoopbackAddress(host) }).fetch, idleTimeout: 60 });
   console.log(`  views part on http://${host}:${port}/  (events part at ${events})`);
 }

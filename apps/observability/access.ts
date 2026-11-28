@@ -6,19 +6,36 @@
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
-const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1", "localhost", "[::1]"]);
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
-const MIN_TOKEN_LENGTH = 16;
+/** The Host values a loopback bind answers to. Every server and every bind uses this one list. */
+export const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]"]);
+export const MIN_TOKEN_LENGTH = 16;
 const MAX_SESSIONS = 100;
 
-export type BindCheck = { ok: true } | { ok: false; reason: string };
-
-export function checkBind(address: string, token: string | null | undefined, opts: { generated?: boolean } = {}): BindCheck {
-  if (LOOPBACK_ADDRESSES.has(address)) return { ok: true };
-  if (opts.generated || !token) return { ok: false, reason: `a bind to ${address} needs an access token that the operator configured; a generated token does not count` };
-  if (token.length < MIN_TOKEN_LENGTH) return { ok: false, reason: `a bind to ${address} needs an access token of at least ${MIN_TOKEN_LENGTH} characters` };
-  return { ok: true };
+/** An address as bound, with brackets and case removed: `[::1]` and `::1` are the same address. */
+export function normalizeAddress(address: string): string {
+  const t = address.trim().toLowerCase();
+  return t.startsWith("[") && t.endsWith("]") ? t.slice(1, -1) : t;
 }
+export function isLoopbackAddress(address: string): boolean {
+  const n = normalizeAddress(address);
+  return n === "127.0.0.1" || n === "localhost" || n === "::1";
+}
+
+export type BindCheck = { ok: true; loopback: boolean } | { ok: false; reason: string };
+
+/**
+ * The one decision for a bind: whether it may start, and whether the Host header is checked against the loopback names.
+ * A token, when there is one, is at least MIN_TOKEN_LENGTH long on every bind; a bind wider than loopback needs a token
+ * the operator configured (a generated one does not count).
+ */
+export function bindPolicy(address: string, token: string | null | undefined, opts: { generated?: boolean } = {}): BindCheck {
+  const loopback = isLoopbackAddress(address);
+  if (token && token.length < MIN_TOKEN_LENGTH) return { ok: false, reason: `an access token of at least ${MIN_TOKEN_LENGTH} characters is needed (the one given is shorter), on every bind` };
+  if (loopback) return { ok: true, loopback };
+  if (opts.generated || !token) return { ok: false, reason: `a bind to ${address} needs an access token that the operator configured; a generated token does not count` };
+  return { ok: true, loopback };
+}
+export const checkBind = bindPolicy;
 
 /** Same-origin only: an Origin header, when present, names the same host and port as Host. */
 export function originAllowed(req: Request): boolean {
@@ -37,7 +54,9 @@ export function originAllowed(req: Request): boolean {
 /** When bound to loopback, the Host header must be a loopback name (a rebinding name is refused). */
 export function hostAllowed(req: Request, loopbackOnly: boolean): boolean {
   if (!loopbackOnly) return true;
-  return LOOPBACK_HOSTS.has((req.headers.get("host") ?? "").replace(/:\d+$/, ""));
+  const host = req.headers.get("host");
+  if (!host) return false; // no Host header: refused
+  return LOOPBACK_HOSTS.has(host.toLowerCase().replace(/:\d+$/, ""));
 }
 
 const safeEqual = (a: string, b: string) => {

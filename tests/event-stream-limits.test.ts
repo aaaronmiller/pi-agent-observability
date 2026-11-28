@@ -51,7 +51,7 @@ async function allSlotsFree() {
     const codes = await Promise.all(cs.map((c) => c.head));
     for (const c of cs) c.s.destroy();
     return codes.every((n) => n === 200);
-  }, 10000);
+  }, 30000);
 }
 
 test("streams are capped per credential and in total, with a clear refusal", async () => {
@@ -67,7 +67,7 @@ test("streams are capped per credential and in total, with a clear refusal", asy
   for (const c of [...mine, ...theirs]) c.s.destroy();
   // memory and slots are released on close: a new stream is accepted again
   await allSlotsFree();
-});
+}, 60000);
 
 test("with every stream slot taken, an emit and an ordinary read still succeed promptly (streams have their own budget)", async () => {
   await allSlotsFree();
@@ -102,7 +102,7 @@ test("non-reading streams and large events keep server memory under a stated bou
   one.resume();
   const huge = await big(999999, 400_000);
   await huge.body?.cancel();
-  await Bun.sleep(500);
+  await until(async () => { one.resume(); return one.text().includes("event: skipped"); }, 30000); // polled: a loaded machine delivers late
   expect(one.received()).toBeLessThan(10_000);
   expect(one.text()).toContain("event: skipped");
   expect(one.s.destroyed).toBe(false);

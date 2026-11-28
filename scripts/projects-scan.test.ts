@@ -78,7 +78,7 @@ test("scan joins portfolio, git, tasks, sessions and catalog", async () => {
 test("the console server stores a posted snapshot and serves it", async () => {
   const t = mkdtempSync(join(tmpdir(), "pscan-srv-"));
   const port = freePort();
-  const env = testEnv(t, { OBS_PORT: String(port), OBS_AUTH_TOKEN: "tok" });
+  const env = testEnv(t, { OBS_PORT: String(port), OBS_AUTH_TOKEN: "projects-scan-token-123456" });
   const srv = Bun.spawn(["bun", join(import.meta.dir, "../apps/observability/server.ts")], { env, stdout: "ignore", stderr: "ignore" });
   try {
     const base = `http://127.0.0.1:${port}`;
@@ -86,7 +86,7 @@ test("the console server stores a posted snapshot and serves it", async () => {
       try { if ((await fetch(base + "/health")).ok) break; } catch {}
       await Bun.sleep(100);
     }
-    const auth = { authorization: "Bearer tok", "content-type": "application/json" };
+    const auth = { authorization: "Bearer projects-scan-token-123456", "content-type": "application/json" };
     expect((await fetch(base + "/projects")).status).toBe(401);
     expect(await (await fetch(base + "/projects", { headers: auth })).json()).toMatchObject({ projects: [] });
     expect((await fetch(base + "/projects", { method: "POST", headers: auth, body: "{\"projects\":3}" })).status).toBe(400);

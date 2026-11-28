@@ -21,7 +21,7 @@ import { createReadService } from "./read-interface/service.js";
 import { staleSecondsFrom } from "./read-interface/answers.js";
 import { resumeCommandsFor } from "../../adapters/registry.js";
 import { redactValue, redactText } from "../../adapters/shared/redact.js";
-import { checkBind, createAccess } from "./access.js";
+import { bindPolicy, createAccess, isLoopbackAddress } from "./access.js";
 import { WatchdogRunner } from "./watchdog/runner.js";
 import { allRules } from "./watchdog/rules.js";
 import { deliverAlerts } from "./watchdog/deliver.js";
@@ -47,10 +47,10 @@ const PROJECTS_PATH = process.env.OBS_PROJECTS_PATH ?? path.join(path.dirname(DB
 tightenOwnerDir(path.dirname(DB_PATH)); // an owner-only folder, never a link
 // The token comes only from the variable the setting names; there is no generated or default token.
 const AUTH_TOKEN: string | null = process.env[settingValue<string>(settingsResult.settings, "access_token_variable")] || null;
-const bindCheck = checkBind(HOST, AUTH_TOKEN);
+const bindCheck = bindPolicy(HOST, AUTH_TOKEN);
 if (!bindCheck.ok) { console.error(`  refusing to start: ${bindCheck.reason}`); process.exit(1); }
 const READ_ONLY_TOKENS = (process.env[`${settingValue<string>(settingsResult.settings, "access_token_variable")}_READ_ONLY`] ?? "").split(",").map((t) => t.trim()).filter(Boolean);
-const access = createAccess({ token: AUTH_TOKEN, readOnlyTokens: READ_ONLY_TOKENS, loopbackOnly: ["127.0.0.1", "::1", "localhost"].includes(HOST) });
+const access = createAccess({ token: AUTH_TOKEN, readOnlyTokens: READ_ONLY_TOKENS, loopbackOnly: isLoopbackAddress(HOST) });
 if (!AUTH_TOKEN) console.error(`  no access token is set in ${settingValue<string>(settingsResult.settings, "access_token_variable")}: every request that needs access will be refused`);
 const VERSION = "0.1.0";
 

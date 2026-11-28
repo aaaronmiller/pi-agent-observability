@@ -6,6 +6,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { EventStore } from "../db.js";
 import { partVersions } from "../versions.js";
+import { hostAllowed } from "../access.js";
 import { toolReport } from "./tool-calls.js";
 import { agentFiguresAnswer, alertsAnswer, callsAnswer, coverageAnswer, outcomesAnswer, aggregateAnswer, aggregateUnavailable, sessionAnswer, skillEventsAnswer, stalledAnswer, utilizationAnswer, type Ctx } from "./answers.js";
 
@@ -28,7 +29,6 @@ export type ReadServiceOptions = {
   eventsVersionFile?: string;
 };
 
-const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 function tokenOk(given: string | null, token: string | null): boolean {
@@ -43,8 +43,7 @@ export function createReadService(o: ReadServiceOptions) {
     handle(req: Request): Response {
       const url = new URL(req.url);
       if (req.method !== "GET") return json({ error: "method not allowed" }, 405);
-      const host = (req.headers.get("host") ?? "").replace(/:\d+$/, "");
-      if (!LOOPBACK.has(host)) return json({ error: "host not allowed" }, 403);
+      if (!hostAllowed(req, true)) return json({ error: "host not allowed" }, 403);
       const bearer = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? null;
       if (!tokenOk(bearer, o.token) && !(o.readOnlyTokens ?? []).some((t) => t.length >= 16 && tokenOk(bearer, t))) return json({ error: "unauthorized" }, 401);
       if (url.searchParams.has("token")) return json({ error: "a token in the address is refused; use the request header" }, 400);
