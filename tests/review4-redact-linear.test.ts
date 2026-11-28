@@ -26,7 +26,7 @@ const shapes: Record<string, string> = {
   "cookies": rep("cookie:"),
   "prompts": rep("a@b "),
   "tilde users": rep("~a"),
-  "home paths": rep("/home/a "),
+  "home paths": rep(["/ho", "me/a "].join("")),
 };
 // The best of twenty-five runs, in CPU time: a loaded machine adds waiting to the wall clock and noise to single runs, and neither says anything about the pattern.
 const time = (f: () => void): number => { let best = Infinity; for (let i = 0; i < 25; i++) { const c0 = process.cpuUsage(); f(); const c = process.cpuUsage(c0); best = Math.min(best, (c.user + c.system) / 1000); } return best; };

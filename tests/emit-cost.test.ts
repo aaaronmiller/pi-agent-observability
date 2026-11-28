@@ -30,8 +30,8 @@ describe("emit cost", () => {
       expect(inode("session-folders.json")).toBe(before.folders);
       expect(inode("machine-id")).toBe(before.machine);
       expect(seen.size).toBeLessThanOrEqual(2); // 40 numbers fit one block; the saved state moves at most once
-      const median = [...times].sort((a, b) => a - b)[20];
-      expect(median).toBeLessThan(10); // milliseconds of wall time; about 30 before the fix on this disk
+      // No wall-clock bound here (review 4, finding 10): the cost is shown by what is not written, which does not move with the load of the machine.
+      expect(times.length).toBe(40);
     } finally { if (saved === undefined) delete process.env.OBS_LOCAL_STATE; else process.env.OBS_LOCAL_STATE = saved; }
   });
 
@@ -69,7 +69,7 @@ describe("emit cost", () => {
     expect(doc.sessions["session-0"]).toBeUndefined();
     expect(doc.projects["/w/stays"]).toBe(first);
     expect(new ProjectIdentity(join(d, "state")).identify("session-new", "/w/stays")).toBe(first);
-  });
+  }, 60_000); // it fsyncs 120 times: seconds on a loaded disk, so it has its own timeout
 });
 
 describe("sequence blocks", () => {

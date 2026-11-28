@@ -16,7 +16,7 @@ let banner = "";
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "obs-low3-"));
   port = freePort();
-  const env = testEnv(dir, { OBS_PORT: String(port), OBS_HOST: "127.0.0.1", OBS_AUTH_TOKEN: TOKEN, OBS_BODY_IDLE_MS: "1000" });
+  const env = testEnv(dir, { OBS_PORT: String(port), OBS_HOST: "127.0.0.1", OBS_AUTH_TOKEN: TOKEN, OBS_BODY_IDLE_MS: "1000", OBS_MAX_IN_FLIGHT_AUTHENTICATED: "16" });
   proc = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "apps/observability/server.ts")], { stdout: "pipe", stderr: "ignore", env });
   events = `http://127.0.0.1:${port}`;
   (async () => { const dec = new TextDecoder(); for await (const c of proc.stdout as any) banner += dec.decode(c); })();
