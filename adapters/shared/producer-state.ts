@@ -79,10 +79,11 @@ export function producerName(label: string): string {
 /**
  * One start of one producer: raises the epoch, then hands out sequence numbers.
  * If the state cannot be read or written, numbers come from the clock so the session is never blocked,
- * and `degraded` says so; such numbers cannot be checked for gaps.
+ * and `degraded` says so; such numbers cannot be checked for gaps. Every call tries the state again, and once it
+ * answers the epoch rises and real numbers resume.
  */
 export class SeqSource {
-  readonly epoch: number;
+  epoch: number;
   degraded = false;
   private fallback = Date.now() * 1000;
   constructor(readonly producerId: string, private readonly state: ProducerState = defaultProducerState()) {
@@ -91,9 +92,10 @@ export class SeqSource {
     this.epoch = e;
   }
   next(): number {
-    if (!this.degraded) {
-      try { return this.state.next(this.producerId); } catch { this.degraded = true; }
-    }
+    try {
+      if (this.degraded) { this.epoch = this.state.start(this.producerId); this.degraded = false; } // the state is back: a new epoch, so clock numbers and real ones never share one
+      return this.state.next(this.producerId);
+    } catch { this.degraded = true; }
     return this.fallback++;
   }
 }

@@ -110,6 +110,22 @@ export function tightenOwnerDir(dir: string): void {
   ensureOwnerDir(dir);
 }
 
+/**
+ * Waits without spinning, on any runtime (the extension runs under node, where there is no Bun): Atomics.wait on a
+ * private shared buffer sleeps the thread; where that is not allowed, a short busy wait stands in.
+ */
+let sleepCell: Int32Array | null | undefined;
+export function syncSleep(ms: number): void {
+  if (sleepCell === undefined) {
+    try { sleepCell = typeof SharedArrayBuffer === "function" && typeof Atomics === "object" ? new Int32Array(new SharedArrayBuffer(4)) : null; } catch { sleepCell = null; }
+  }
+  if (sleepCell) {
+    try { Atomics.wait(sleepCell, 0, 0, ms); return; } catch { sleepCell = null; }
+  }
+  const end = Date.now() + ms;
+  while (Date.now() < end) { /* short wait where the thread may not sleep */ }
+}
+
 export interface LockOptions { staleMs?: number; /** test hook: runs after a lock is judged stale and before it is removed */ beforeBreak?: () => void; }
 
 const OWNER_FILE = "owner";
@@ -197,7 +213,7 @@ export function withLock<T>(dir: string, f: () => T, waitMs = 3000, opts: LockOp
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
       if (breakStale(lock, staleMs, opts)) continue;
       if (Date.now() > until) throw new Error("state lock busy");
-      Bun.sleepSync(5);
+      syncSleep(5);
     }
   }
   try { return f(); } finally {
