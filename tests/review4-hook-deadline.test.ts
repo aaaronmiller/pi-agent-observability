@@ -6,12 +6,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ObsClient } from "../adapters/shared/obs-client";
 import { ProducerState, SeqSource } from "../adapters/shared/producer-state";
-import { freePort, testEnv } from "./harness";
+import { freePort, testEnv, until } from "./harness";
 
 const roots: string[] = [];
 afterAll(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }); });
 const dir = () => { const d = mkdtempSync(join(tmpdir(), "obs-r4h-")); roots.push(d); return d; };
-const silentServer = () => { let requests = 0; const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch() { requests++; return new Promise<Response>(() => {}); } }); return { srv, count: () => requests }; };
+const silentServer = () => {
+  let requests = 0; const arrived: number[] = []; const gone: number[] = [];
+  const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) { requests++; arrived.push(Date.now()); req.signal.addEventListener("abort", () => gone.push(Date.now())); return new Promise<Response>(() => {}); } });
+  return { srv, count: () => requests, arrived, gone };
+};
 
 test("drain with a deadline sends once to a server that never answers, gives up at the deadline and keeps every event", async () => {
   const d = dir();
@@ -39,13 +43,17 @@ test("drain with a deadline and a dead port makes one try and returns at once", 
 
 test("the Claude Code hook ends with the server silent (before the fix it never ended), and the events stay buffered", async () => {
   const d = dir();
-  const { srv } = silentServer();
+  const { srv, arrived, gone } = silentServer();
   try {
     const env = testEnv(d, { OBS_SERVER_URL: `http://127.0.0.1:${srv.port}`, OBS_HOOK_TIMING: "1" });
     const p = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "adapters/claude-code.ts")], { stdin: Bun.file(join(import.meta.dir, "fixtures/hooks/claude-tool.json")), stdout: "pipe", stderr: "pipe", env });
     const done = await Promise.race([p.exited, Bun.sleep(25_000).then(() => "hung")]);
     if (done === "hung") p.kill();
     expect(done).toBe(0);
+    // The default deadline is 30 ms, so the request is cut within moments of arriving; a 5 s request timeout (or a longer deadline) would show here.
+    // Two clock readings of the server's own, so the machine's load while the hook starts does not enter into it.
+    await until(async () => gone.length > 0, 10_000);
+    expect(gone[0] - arrived[0]).toBeLessThan(2500);
     const bufDir = join(d, "state", "local", "capture-buffer");
     expect(existsSync(bufDir)).toBe(true);
     const file = readdirSync(bufDir).find((f) => f.endsWith(".ndjson"))!;

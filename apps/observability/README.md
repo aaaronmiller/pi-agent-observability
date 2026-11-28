@@ -82,3 +82,5 @@ Each part keeps a `VERSION` file; this part's is `apps/observability/VERSION`. `
 ```bash
 bun test   # from the repository root
 ```
+
+The tests start `bun` as a child process, so `bun` must be on `PATH`. Every test that starts a server or a process sets its own timeout, no test asserts a median or a wall-clock rate, and tests that need a server use a random loopback port and stop it by its handle. Known gap: the stream idle close does not work on the current Bun (held row H-51); its live test, `tests/stream-idle-live.test.ts`, is declared `test.failing` and will fail, as a cue to make it a plain test, on the day the server closes a stalled reader.
