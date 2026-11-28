@@ -15,7 +15,7 @@ import type { ObsEvent } from "../../shared/types.js";
 import { fromDurableEnvelope, isDurableEnvelope } from "./envelope.js";
 import { openEventStore } from "./db.js";
 import { ingestBatch } from "./intake.js";
-import { runReplay, skippedFrame } from "./stream-replay.js";
+import { replayRows, runReplay, skippedFrame } from "./stream-replay.js";
 import { loadSettings, settingValue } from "./settings.js";
 import { healthAnswer } from "./versions.js";
 import { sessionStatsReadings } from "./read-interface/stats-readings.js";
@@ -142,14 +142,6 @@ function credentialKey(req: Request): string {
 
 /** Most stored events one reconnecting stream is replayed; past it (or past the stream budget) the stream is closed and the client reconnects with its last id. */
 const REPLAY_MAX_EVENTS = envInt(process.env.OBS_REPLAY_MAX_EVENTS, 5000);
-const replayQuery = db.query(`
-  SELECT rowid AS rid, event_id, session_id, seq, ts, type, pool, tags_json, payload_json, provider, model
-  FROM events
-  WHERE rowid > $last AND ($pool IS NULL OR pool = $pool) AND ($session IS NULL OR session_id = $session)
-    AND ($tag IS NULL OR EXISTS (SELECT 1 FROM json_each(tags_json) WHERE value = $tag))
-  ORDER BY rowid ASC
-  LIMIT $limit`);
-
 /** A Last-Event-ID that is a whole number; anything else means no replay. */
 function parseLastEventId(raw: string | null): number | null {
   if (raw === null || !/^\d{1,15}$/.test(raw.trim())) return null;
@@ -163,12 +155,11 @@ function parseLastEventId(raw: string | null): number | null {
  * with the last id it received, carries on from there.
  */
 function replayTo(sub: SSESubscriber, lastId: number) {
-  const rows = replayQuery.all({ $last: lastId, $pool: sub.pool ?? null, $session: sub.session_id ?? null, $tag: sub.tag ?? null, $limit: REPLAY_MAX_EVENTS + 1 } as any) as any[];
   runReplay({
-    rows,
+    rows: replayRows(db, { last: lastId, pool: sub.pool, session: sub.session_id, tag: sub.tag, limit: REPLAY_MAX_EVENTS + 1, queueBytes: STREAM_QUEUE_BYTES }),
     maxEvents: REPLAY_MAX_EVENTS,
     queueBytes: STREAM_QUEUE_BYTES,
-    frameOf: (row) => `id: ${row.rid}\nevent: event\ndata: ${JSON.stringify(rowToEvent(row))}\n\n`,
+    frameOf: (row) => row.payload_json === null ? null : `id: ${row.rid}\nevent: event\ndata: ${JSON.stringify(rowToEvent(row))}\n\n`,
     windowBytes: () => sub.windowBytes,
     push: (frame, first) => pushSSE(sub, frame, first),
     close: (reason) => closeSubscriber(sub, reason),

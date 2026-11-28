@@ -1,3 +1,5 @@
+import type { Database } from "bun:sqlite";
+
 /**
  * The loop that replays stored events to a reconnecting stream (Last-Event-ID), kept apart from the server so its rules can be tested
  * without a server. It sends rows in order and stops, with a closing frame, at one of two limits: `maxEvents` rows examined, or the
@@ -42,4 +44,24 @@ export function runReplay(io: ReplayIO): number {
     sent++;
   }
   return sent;
+}
+
+/**
+ * The stored events after `last` that match the filters, as a lazy iterator in id order: the replay pulls only as many rows as it sends,
+ * so a reconnect no longer loads every candidate row (a replay of 5000 events of 200 KB was about 1 GB). A payload larger than the whole
+ * stream budget is not read out of the store: its row comes back with `payload_json` null (the replay sends it as a skipped frame).
+ */
+const REPLAY_SQL = `
+  SELECT rowid AS rid, event_id, session_id, seq, ts, type, pool, tags_json, provider, model,
+         CASE WHEN length(CAST(payload_json AS BLOB)) > $cap THEN NULL ELSE payload_json END AS payload_json
+  FROM events
+  WHERE rowid > $last AND ($pool IS NULL OR pool = $pool) AND ($session IS NULL OR session_id = $session)
+    AND ($tag IS NULL OR EXISTS (SELECT 1 FROM json_each(tags_json) WHERE value = $tag))
+  ORDER BY rowid ASC
+  LIMIT $limit`;
+
+export function* replayRows(db: Database, p: { last: number; pool?: string; session?: string; tag?: string; limit: number; queueBytes: number }): Generator<any> {
+  // A statement of its own, finalized when the replay stops early: an iteration left open on a shared (cached) statement makes its next use fail.
+  const st = db.prepare(REPLAY_SQL);
+  try { yield* st.iterate({ $last: p.last, $pool: p.pool ?? null, $session: p.session ?? null, $tag: p.tag ?? null, $limit: p.limit, $cap: p.queueBytes } as any); } finally { st.finalize(); }
 }
