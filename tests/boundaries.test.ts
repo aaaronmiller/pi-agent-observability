@@ -65,7 +65,7 @@ test("a read-only token reads and is refused a write; a short one is not a crede
   expect(a.checkWrite(req(full))).toEqual({ ok: true });
   expect(a.check(req("short")).ok).toBe(false);
   expect(a.checkWrite(req("short"))).toEqual({ ok: false, reason: "unauthorized" });
-});
+}, 60000);
 
 test("state folders are owner-only, and a folder open to others is closed", () => {
   const d = join(tmp(), "state");

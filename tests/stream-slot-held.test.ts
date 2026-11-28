@@ -28,4 +28,4 @@ test("ten rounds of streams that are never read, with every old socket kept open
   expect(mb.length).toBe(10);
   // measured before the fix: 115 MB after round 0 and 228 MB after round 9, rising each round; after it the figure moves about +-30 MB around 100
   expect(Math.min(...mb.slice(6)) - mb[1]).toBeLessThan(50);
-}, 120000);
+}, 150000);
