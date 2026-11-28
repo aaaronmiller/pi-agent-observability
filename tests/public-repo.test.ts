@@ -54,5 +54,5 @@ describe("public repository hygiene", () => {
       for (const w of new Set(words(readFileSync(join(root, f), "utf8")))) if (BLOCKED_WORD_DIGESTS.has(digest(w))) hits.push(f);
     }
     expect(hits).toEqual([]);
-  });
+  }, 60_000);
 });

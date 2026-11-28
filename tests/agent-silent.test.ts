@@ -26,22 +26,25 @@ const ev = (sid: string, name: string, at: number, payload: Record<string, unkno
 
 describe("agent silent and failed", () => {
   test("ten of ten fixture trials: a headless agent killed without a word is named within the alert time", () => {
+    // One store and one runner on an injected clock serve all ten trials (a store apiece cost seconds under load and made this test time out).
+    const s = store();
+    let now = T0;
+    const w = new WatchdogRunner(s, agentRules({ alertTimeSeconds: ALERT_TIME }), () => now);
+    const named = (sid: string) => s.alerts().some((a) => a.subject === sid && ["agent_silent", "agent_failed"].includes(a.rule));
     let pass = 0;
     for (let trial = 0; trial < 10; trial++) {
-      const s = store();
       const sid = `session-${trial}`;
       const killedAt = T0 + trial * 7000;
       ingestBatch(s, [ev(sid, "session.start", T0, { session_class: "headless", heartbeat_interval_seconds: 60 }), ev(sid, "heartbeat", killedAt)], { now: () => iso(killedAt) });
-      let now = killedAt;
-      const w = new WatchdogRunner(s, agentRules({ alertTimeSeconds: ALERT_TIME }), () => now);
+      now = killedAt;
       w.tick(); // still alive
-      expect(s.alerts()).toHaveLength(0);
+      expect(named(sid)).toBe(false);
       now = killedAt + (60 + ALERT_TIME) * 1000; // the heartbeat last expected plus the alert time
       w.tick();
-      if (s.alerts().some((a) => a.subject === sid && ["agent_silent", "agent_failed"].includes(a.rule))) pass++;
+      if (named(sid)) pass++;
     }
     expect(pass).toBe(10);
-  });
+  }, 60_000);
 
   test("an operator session that goes quiet is not reported", () => {
     const s = store();

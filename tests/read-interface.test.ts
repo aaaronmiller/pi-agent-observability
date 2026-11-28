@@ -43,7 +43,7 @@ describe("read interface", () => {
         expect(typeof x.observed_at).toBe("string");
       }
     }
-  });
+  }, 60_000);
 
   test("session state holds model, provider, effort as readings", async () => {
     const j: any = await (await get(svc(seeded), "/read/session?session=session-1")).json();

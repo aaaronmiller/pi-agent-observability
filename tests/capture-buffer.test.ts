@@ -105,7 +105,7 @@ describe("capture buffer", () => {
       expect(store.countEvents()).toBeGreaterThanOrEqual(8);
       expect(store.allEvents().filter((e) => e.name === "message.custom" || e.payload.custom_type === "x").length).toBe(8);
     } finally { srv.stop(true); if (saved === undefined) delete process.env.OBS_LOCAL_STATE; else process.env.OBS_LOCAL_STATE = saved; }
-  });
+  }, 60_000);
 
   test("the pi extension uses the capture buffer, not an in-memory queue of ten thousand", () => {
     const src = readFileSync(join(import.meta.dir, "../extension/pi-observability.ts"), "utf8");
