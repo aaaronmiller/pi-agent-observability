@@ -47,8 +47,14 @@ export const AGENT_FIGURES = ["context_window_size", "context_in_use", "compacti
 /**
  * The events of a session in the order they happened. Within one producer that is epoch then sequence, whatever its
  * clock says (a clock can step back); the producers are then merged by the instant each stream's next event names,
- * the clock serving only to place one producer against another, with the producer name breaking a tie.
+ * the clock serving only to place one producer against another.
+ *
+ * Tie rule (review 4, finding 7), when two producers' next events name the same instant: a session.start goes first, any other event
+ * next, a session.end last, so the order never makes a session look running that has an end at the same instant; after that the
+ * producer name decides, so the order is the same on every read. Each pi process is its own producer, so concurrent processes are
+ * different streams and never sorted by epoch against each other.
  */
+const tieRank = (e: StoredEvent): number => (e.name === "session.start" ? 0 : e.name === "session.end" ? 2 : 1);
 export function byTime(events: StoredEvent[]): StoredEvent[] {
   const streams = new Map<string, StoredEvent[]>();
   for (const e of events) { const q = streams.get(e.producer_id) ?? []; q.push(e); streams.set(e.producer_id, q); }
@@ -62,7 +68,10 @@ export function byTime(events: StoredEvent[]): StoredEvent[] {
     for (const [k, q] of heads) {
       const i = pos.get(k)!;
       if (i >= q.length) continue;
-      if (best === null || instant(q[i]) < instant(streams.get(best)![pos.get(best)!])) best = k; // heads are in producer order, so a tie keeps the earlier name
+      if (best === null) { best = k; continue; }
+      const b = streams.get(best)![pos.get(best)!];
+      const ti = instant(q[i]), tb = instant(b);
+      if (ti < tb || (ti === tb && tieRank(q[i]) < tieRank(b))) best = k; // heads are in producer order, so a full tie keeps the earlier name
     }
     out.push(streams.get(best!)![pos.get(best!)!]);
     pos.set(best!, pos.get(best!)! + 1);

@@ -36,6 +36,13 @@ import {
 
 // ━━ Module-scope state ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 let seqSource: SeqSource | null = null;
+/**
+ * The producer name of this process (review 4, finding 7). Every pi process used to send as "pi-extension", so the store saw one stream
+ * whose events it ordered by epoch, which puts a whole process before another that ran at the same time. Now each process is its own
+ * producer; its events are in the order of its sequence numbers, and the server places producers against each other by event time.
+ * The saved sequence counter and the capture buffer file stay shared under "pi-extension", so numbers stay unique and nothing is stranded.
+ */
+export const PROCESS_PRODUCER = `pi-extension-${crypto.randomBytes(4).toString("hex")}`;
 const nextSeq = (): number => (seqSource ??= new SeqSource("pi-extension")).next();
 
 // ━━ Helper functions ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -151,7 +158,7 @@ function createEventEnvelope<T>(
     model: sessionInfo.model,
     payload: redactValue(payload) as T,
     seq,
-    producer_id: "pi-extension",
+    producer_id: PROCESS_PRODUCER,
     producer_epoch: seqSource?.epoch,
     machine_id: machineIdOrUnavailable(),
   } as ObsEventEnvelope<T>;
@@ -188,7 +195,7 @@ class EventQueue {
     this.buffer = new CaptureBuffer(path.join(defaultProducerState().dir, "capture-buffer"), "pi-extension", {
       limitBytes: limit, machineId: machineIdOrUnavailable(),
       lossEvent: (l) => ({
-        envelope_version: "1", producer_id: "pi-extension", producer_epoch: seqSource?.epoch ?? 0, seq: this.getNextSeq(), source: "pi",
+        envelope_version: "1", producer_id: PROCESS_PRODUCER, producer_epoch: seqSource?.epoch ?? 0, seq: this.getNextSeq(), source: "pi",
         machine_id: l.machine_id, session_id: l.session_id || undefined, occurred_at: l.recorded_at, kind: "risk", name: "capture.loss", payload: { ...l },
       }),
     });
