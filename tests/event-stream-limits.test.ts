@@ -122,8 +122,9 @@ test("a stream given more than its budget is closed with a clear frame and nothi
   const slow = await openOk(TOKEN); // never reads after its first answer
   const N = 300; // about 9 MB broadcast: far more than the stream's budget
   for (let i = 1; i <= N; i++) { const r = await post(i); await r.body?.cancel(); }
-  const t0 = Date.now(); const probe = process.env.OBS_DEBUG_STREAM === "1" ? setInterval(() => console.error(`[stream-debug ${new Date().toISOString()}] client: +${Date.now() - t0}ms received=${slow.received()} destroyed=${slow.s.destroyed} readable=${slow.s.readable}`), 500) : null;
+  const t0 = Date.now(); const probe = process.env.OBS_DEBUG_STREAM === "1" ? setInterval(() => console.error(`[stream-debug ${new Date().toISOString()}] client: +${Date.now() - t0}ms received=${slow.received()} destroyed=${slow.s.destroyed} readable=${slow.s.readable} paused=${slow.s.isPaused()} flowing=${String(slow.s.readableFlowing)} readableLength=${slow.s.readableLength} bufferSize=${slow.s.bufferSize}`), 500) : null;
   if (process.env.OBS_DEBUG_STREAM === "1") console.error(`[stream-debug ${new Date().toISOString()}] client: resume (received=${slow.received()})`);
+  if (process.env.OBS_DEBUG_STREAM === "1") setTimeout(() => { try { const r = Bun.spawnSync(["ss", "-tnoi", "( sport = :" + port + " or dport = :" + port + " )"]); console.error(`[stream-debug ${new Date().toISOString()}] sockets at +6 s:\n` + r.stdout.toString()); } catch (e) { console.error("ss unavailable", String(e)); } }, 6000);
   slow.resume();
   const endedFirst = await Promise.race([slow.ended, Bun.sleep(30_000).then(() => false)]);
   if (probe) clearInterval(probe);
