@@ -53,7 +53,7 @@ const SPARSE_MAX = 1024 * 1024;
 /** Sessions whose losses are counted one by one while dropping; the rest are counted together under the empty session. */
 const MAX_LOSS_SESSIONS = 64;
 /** The lock is waited for this long by an emit, an ack or a count; a step of maintenance waits only briefly and tries again at the next drain. */
-const LOCK_WAIT_MS = 2_000;
+const LOCK_WAIT_MS = 15_000;
 const MAINTAIN_LOCK_WAIT_MS = 25;
 
 /** Counts of what the dropping took, per session: `s` the captures newly dropped, `c` the loss records that were in the dropped part (carried into the new loss event, not counted again as a new loss). */
