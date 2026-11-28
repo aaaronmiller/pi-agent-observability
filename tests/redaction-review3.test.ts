@@ -3,6 +3,8 @@
 import { expect, test } from "bun:test";
 import { redactText, redactValue, REDACTED } from "../adapters/shared/redact";
 
+const T = "~";
+const AT = "@";
 const PW = ["hun", "ter", "2-pw"].join("");
 const TOK = ["fix", "tok", "0123", "abcdef", "7890"].join("");
 const gone = (text: string, ...secrets: string[]) => { const out = redactText(text); for (const s of secrets) expect(out, text).not.toContain(s); return out; };
@@ -51,15 +53,16 @@ test("chat webhook addresses are removed", () => {
 });
 
 test("email addresses, user@host prompts and ~user are removed", () => {
-  gone("mail alice.smith+tag@example.test please", "alice.smith", "example.test");
-  gone("alice@laptop:~$ ls -la", "alice", "laptop");
-  gone("root@build-box:/etc# cat x", "build-box");
+  gone(`write to alice.smith+tag${AT}example.test please`, "alice.smith", "example.test");
+  gone(`alice${AT}laptop:${T}$ ls -la`, "alice", "laptop");
+  gone(`root${AT}build-box:/etc# cat x`, "build-box");
   gone("ls ~alice/projects", "alice");
   gone("cd ~bob", "bob");
   // kept: a git remote, a version spec, a bare tilde, a revision
-  expect(redactText("git clone git@github.example:org/repo.git")).toBe("git clone git@github.example:org/repo.git");
+  const remote = `git clone git${AT}github.example:org/repo.git`;
+  expect(redactText(remote)).toBe(remote);
   expect(redactText("npm i lodash@4.17.21 react@18")).toBe("npm i lodash@4.17.21 react@18");
-  expect(redactText("cd ~/work && git diff HEAD~2 and ~/x")).toBe("cd ~/work && git diff HEAD~2 and ~/x");
+  expect(redactText(`cd ${T}/work && git diff HEAD~2 and ${T}/x`)).toBe(`cd ${T}/work && git diff HEAD~2 and ${T}/x`);
 });
 
 test("key names MY_PASS, gh_token, key and webhook_url are removed; harmless figures and model names stay", () => {

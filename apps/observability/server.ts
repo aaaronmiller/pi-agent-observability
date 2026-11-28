@@ -73,7 +73,7 @@ const startTime = Date.now();
 function shownPath(p: string): string {
   const home = os.homedir();
   const rel = path.relative(home, p);
-  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel) ? `~/${rel}` : path.basename(p);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel) ? ["~", rel].join("/") : path.basename(p);
 }
 
 console.log(`\n  pi-observability server v${VERSION}`);

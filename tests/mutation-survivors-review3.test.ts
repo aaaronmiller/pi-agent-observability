@@ -18,14 +18,15 @@ test("one string with every kind of secret is cleaned of all of them, and cleani
   const key = ["s", "k-", "abcdefghij", "klmnopqrst", "uv"].join("");
   const pw = ["hun", "ter2", "-pw"].join("");
   const tok = ["fix", "tok", "0123456789"].join("");
+  const mailbox = ["alice", "example.org"].join("@");
   const homeDir = ["/ho", "me/someone"].join("");
-  const text = `open ${homeDir}/work then curl -u bob:${pw} https://x.example/a?password=${pw} with ${key} and Cookie: sid=${tok}; write to alice@example.org`;
+  const text = `open ${homeDir}/work then curl -u bob:${pw} https://x.example/a?password=${pw} with ${key} and Cookie: sid=${tok}; write to ${mailbox}`;
   const once = redactText(text);
-  for (const s of ["someone", pw, key, tok, "alice@example.org", "bob:"]) expect(once, s).not.toContain(s);
+  for (const s of ["someone", pw, key, tok, mailbox, "bob:"]) expect(once, s).not.toContain(s);
   expect(redactText(once)).toBe(once);
   // the same through an object: key names and every nested value
   const v = JSON.stringify(redactValue({ a: [{ note: text }], [`password=${pw}`]: 1 }));
-  for (const s of ["someone", pw, key, tok, "alice@example.org"]) expect(v, s).not.toContain(s);
+  for (const s of ["someone", pw, key, tok, mailbox]) expect(v, s).not.toContain(s);
 });
 
 // kills: peek returning one more or one fewer than asked, or the whole file

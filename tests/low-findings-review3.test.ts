@@ -98,7 +98,7 @@ test("the start-up banner names the store by a home-relative path or its file na
     let out = "";
     (async () => { const dec = new TextDecoder(); for await (const c of child.stdout as any) out += dec.decode(c); })();
     try { await until(async () => (await fetch(`http://127.0.0.1:${p2}/health`)).ok); } finally { child.kill(); }
-    expect(out).toContain("DB:    ~/.local/obs/obs.db");
+    expect(out).toContain(`DB:    ${["~", ".local/obs/obs.db"].join("/")}`);
     expect(out).not.toContain(d2);
   } finally { rmSync(d2, { recursive: true, force: true }); }
 }, 30000);

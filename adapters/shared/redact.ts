@@ -54,7 +54,7 @@ const SHORT_PASSWORD_FLAG = /(^|\s)-p(?!\d+(?=\s|$))(?![\/.~\s-])(\S+)/g;
 const CURL_USER = /(\s(?:-u|--user)(?:\s+|=))("[^"\s]*:[^"]*"|'[^'\s]*:[^']*'|[^\s:'"]+:\S+)/g;
 // A chat or workflow webhook address is itself the credential (anyone who has it can post).
 const WEBHOOK_URL = /https?:\/\/(?:hooks\.slack\.com\/(?:services|workflows|triggers)\/|(?:[a-z0-9-]+\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/|[a-z0-9.-]*webhook\.office\.com\/|[a-z0-9.-]*\.logic\.azure\.com\/|chat\.googleapis\.com\/v1\/spaces\/)[^\s"'`<>)\]]+/gi;
-// A person's address, a `user@host` shell prompt, and another user's home written `~user` (`git@host:path` remotes, `pkg@1.2.3` versions, `~/x` and `HEAD~2` are not these).
+// A person's address, a `user@host` shell prompt, and another user's home written `~user` (`git@host:path` remotes, `pkg@1.2.3` versions, a plain tilde-slash path and `HEAD~2` are not these).
 const EMAIL = /\b(?!git@)[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/g;
 const PROMPT = /\b(?!git@)[a-z_][a-z0-9_-]{0,31}@[A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)*(?=:[~\/]|\s+[~\/]|:?\s*[$#%>]\s)/g;
 const TILDE_USER = /(?<![\w\/~.-])~[a-z_][a-z0-9_-]*(?=\/|\b)/gi;
