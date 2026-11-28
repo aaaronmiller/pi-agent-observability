@@ -95,6 +95,8 @@ interface SSESubscriber {
   windowBytes: number;
   windowStart: number;
   closed: boolean;
+  /** Set when the stream was closed because it hit the replay cap or a byte budget: it no longer counts toward its credential's cap (it still counts in the total cap). */
+  catchUp?: boolean;
   /** Bytes given to this stream that its reader has not taken, from the kernel's send queue (stream-unread.ts). */
   unread: UnreadTracker;
   /** The keys under which the kernel table shows this client's connection (address and port). */
@@ -161,8 +163,8 @@ function replayTo(sub: SSESubscriber, lastId: number) {
     queueBytes: STREAM_QUEUE_BYTES,
     frameOf: (row) => row.payload_json === null ? null : `id: ${row.rid}\nevent: event\ndata: ${JSON.stringify(rowToEvent(row))}\n\n`,
     windowBytes: () => sub.windowBytes,
-    push: (frame, first) => pushSSE(sub, frame, first),
-    close: (reason) => closeSubscriber(sub, reason),
+    push: (frame, first) => pushSSE(sub, frame, first, true),
+    close: (reason) => closeSubscriber(sub, reason, true),
   });
 }
 
@@ -192,15 +194,18 @@ function removeSubscriber(id: number) {
 /**
  * Closes a stream with a clear closing frame and ends its response at once; nothing more is sent to it. The frames already queued
  * for it are delivered first. Its slot is given back CLOSED_STREAM_IDLE_S seconds later, not at once: freeing it at once would let a
- * client that never reads open a new stream every round while the old sockets (and their queued bytes) stay open.
+ * client that never reads open a new stream every round while the old sockets (and their queued bytes) stay open. A stream closed because
+ * its replay reached the replay cap or the byte budget (`catchUp`; not a live stream that stopped reading, which keeps its slot) is the normal end of one round of catching up: the client reconnects at once with
+ * its last id, so it does not count toward its credential's cap while it lingers (the total cap still counts it, which bounds the sockets).
  */
 const DEBUG_STREAM = process.env.OBS_DEBUG_STREAM === "1";
 /** Timestamped stderr line for the stream probe; silent unless OBS_DEBUG_STREAM=1. */
 const dbg = (msg: string) => { if (DEBUG_STREAM) console.error(`[stream-debug ${new Date().toISOString()}] server: ${msg}`); };
 
-function closeSubscriber(sub: SSESubscriber, reason = "stream closed") {
+function closeSubscriber(sub: SSESubscriber, reason = "stream closed", catchUp = false) {
   if (sub.closed) return;
   sub.closed = true;
+  sub.catchUp = catchUp;
   dbg(`sub ${sub.id} close decided: ${reason}; queued=${sub.controller.desiredSize === null ? "n/a" : STREAM_QUEUE_BYTES - sub.controller.desiredSize} windowBytes=${sub.windowBytes} idle_s=${CLOSED_STREAM_IDLE_S}`);
   try { sub.controller.enqueue(new TextEncoder().encode(`event: closed\ndata: ${JSON.stringify({ reason })}\n\n`)); } catch { removeSubscriber(sub.id); return; }
   // The response is ended in the same breath as the closing frame. It cannot wait for a timer: on Bun 1.3.14 a close() or error() that comes
@@ -215,8 +220,8 @@ function closeSubscriber(sub: SSESubscriber, reason = "stream closed") {
   (t as any).unref?.();
 }
 
-/** Gives one subscriber an SSE-formatted frame, within its byte budget for the window (`ignoreWindow`: the first replay frame, which must get through). Returns false when the stream is closed. */
-function pushSSE(sub: SSESubscriber, data: string, ignoreWindow = false): boolean {
+/** Gives one subscriber an SSE-formatted frame, within its byte budget for the window (`ignoreWindow`: the first replay frame, which must get through; `catchUp`: the frame is part of a replay, so a close for the budget is the end of a round of catching up). Returns false when the stream is closed. */
+function pushSSE(sub: SSESubscriber, data: string, ignoreWindow = false, catchUp = false): boolean {
   if (sub.closed) return false;
   const now = Date.now();
   if (now - sub.windowStart >= STREAM_WINDOW_MS) { sub.windowStart = now; sub.windowBytes = 0; }
@@ -225,8 +230,8 @@ function pushSSE(sub: SSESubscriber, data: string, ignoreWindow = false): boolea
   // The skipped frame keeps the event's id, so a client that reconnects with its last id moves past it.
   if (frame.byteLength > STREAM_QUEUE_BYTES) frame = new TextEncoder().encode(skippedFrame(/^id: (\d+)\n/.exec(data)?.[1]));
   // The runtime's own queue, where it reports one: a stream whose queue is full is a reader that is not reading.
-  if (sub.controller.desiredSize !== null && sub.controller.desiredSize <= 0) { closeSubscriber(sub, "reader is not keeping up with the events sent"); return false; }
-  if (!ignoreWindow && sub.windowBytes + frame.byteLength > STREAM_QUEUE_BYTES) { closeSubscriber(sub, "reader is not keeping up with the events sent"); return false; }
+  if (sub.controller.desiredSize !== null && sub.controller.desiredSize <= 0) { closeSubscriber(sub, "reader is not keeping up with the events sent", catchUp); return false; }
+  if (!ignoreWindow && sub.windowBytes + frame.byteLength > STREAM_QUEUE_BYTES) { closeSubscriber(sub, "reader is not keeping up with the events sent", catchUp); return false; }
   if (sub.unread.wouldBe(frame.byteLength) > STREAM_UNREAD_BYTES) { closeSubscriber(sub, "reader has not taken the last bytes sent (unread bytes over the cap)"); return false; }
   try { sub.controller.enqueue(frame); } catch { closeSubscriber(sub); return false; }
   sub.windowBytes += frame.byteLength;
@@ -651,7 +656,7 @@ async function handle(req: Request, client = "unknown"): Promise<Response> {
     // Over a cap: refused with the fixed busy answer. A stream also holds one in-flight slot for its whole life.
     const credential = credentialKey(req);
     let mineCount = 0;
-    for (const sub of subscribers.values()) if (sub.credential === credential) mineCount++;
+    for (const sub of subscribers.values()) if (sub.credential === credential && !sub.catchUp) mineCount++;
     if (subscribers.size >= MAX_STREAMS || mineCount >= MAX_STREAMS_PER_TOKEN) return limitResponse(503);
     // Streams live long, so they have their own budget (the caps above) and never hold a slot of the request gate:
     // a full set of streams cannot refuse or delay an emit or an ordinary read.

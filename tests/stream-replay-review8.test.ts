@@ -125,3 +125,24 @@ test("M21/M26: with OBS_REPLAY_MAX_EVENTS set, a replay longer than it is cut wi
   expect(got).toEqual(all);
   expect(cuts, "rounds that were cut said so").toBe(2);
 }, 30000);
+
+test("finding 4: streams closed because the replay or the budget was reached do not hold the per-credential slot, so a catching-up client is not refused", async () => {
+  const s = await start({ OBS_MAX_STREAMS_PER_TOKEN: "2", OBS_STREAM_QUEUE_BYTES: "20000" });
+  const all = await s.post("s-f4", 20, { filler: WORDS(3000) }); // about 60 KB against a 20 KB budget
+  let last = "0"; const got: string[] = [];
+  for (let round = 0; round < 8 && got.length < all.length; round++) {
+    const fs = await s.read("?session_id=s-f4", { "last-event-id": last }, (f) => closed(f), 3000);
+    const evs = fs.filter((f) => f.event === "event");
+    expect(evs.length, `round ${round} was served, not refused`).toBeGreaterThan(0);
+    for (const f of evs) { got.push(JSON.parse(f.data!).event_id); last = f.id!; }
+  }
+  expect(got).toEqual(all);
+}, 60000);
+
+test("finding 4: open streams still count toward the per-credential cap", async () => {
+  const s = await start({ OBS_MAX_STREAMS_PER_TOKEN: "2" });
+  const ctls = [new AbortController(), new AbortController()];
+  for (const c of ctls) { const r = await fetch(`${s.base}/events/stream?session_id=s-f4b`, { headers: { authorization: `Bearer ${TOKEN}` }, signal: c.signal }); expect(r.status).toBe(200); }
+  expect(await s.status("?session_id=s-f4b")).toBe(503);
+  for (const c of ctls) c.abort();
+}, 30000);
