@@ -82,9 +82,12 @@ describe("redaction regression table", () => {
     const out = redactValue({ usage: KEEP }) as any;
     expect(out.usage).toEqual(KEEP);
   });
-  test("token counts are kept but a string under a count-like name is not", () => {
-    const out = redactValue({ total_tokens: "abc" }) as any;
-    expect(out.total_tokens).toBe(REDACTED);
+  // Second review, finding 4: a count name holds no credential, so its string is kept as data; a key-shaped string is still caught by its shape,
+  // and the Reading layer never labels a non-numeric value observed (tests/reading-observed.test.ts).
+  test("a string under a count-like name is kept, and a key-shaped one is still removed by its shape", () => {
+    const out = redactValue({ total_tokens: "55", token_limit: SHAPES.sk }) as any;
+    expect(out.total_tokens).toBe("55");
+    expect(JSON.stringify(out)).not.toContain(SHAPES.sk.slice(-14));
   });
   test("Error, Map and Set contents are scanned, not dropped or passed through", () => {
     const s = SHAPES.sk;

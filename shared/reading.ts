@@ -18,9 +18,16 @@ export type Reading<T = number | string | null> = {
   basis?: "declared" | "measured";
 };
 
+/** Figures that are numbers: text under one of these names is never a reading of it. */
+const NUMERIC_MEASURE = /(tokens|cost|_count|per_second|latency|_ms|_seconds|latest_input)$/;
+
 export function makeReading<T = number | string | null>(r: Reading<T>): Reading<T> {
   if (!(STATES as readonly string[]).includes(r.state)) throw new Error(`not a state: ${String(r.state).slice(0, 20)}`);
   if (!r.source || !r.observed_at) throw new Error("a reading needs a source and an observation time");
+  // A value that redaction removed, or text where the figure is a number, is not an observation of anything.
+  if (r.state !== "unavailable" && typeof r.value === "string" && (r.value === "[redacted]" || (NUMERIC_MEASURE.test(r.measure) && r.value !== null))) {
+    return { ...r, value: null, state: "unavailable", reason: r.value === "[redacted]" ? "the value was removed by redaction" : "the reported value is not a number" } as Reading<T>;
+  }
   // Unavailable is never shown as zero.
   return { ...r, value: r.state === "unavailable" ? null : r.value };
 }

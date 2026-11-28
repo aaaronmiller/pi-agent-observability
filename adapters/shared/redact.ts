@@ -4,23 +4,35 @@
  */
 export const REDACTED = "[redacted]";
 
-// Any name holding one of these is a credential holder, whatever the value type. `token` is handled
-// apart (TOKEN_NAME) because `total_tokens` and friends are counts, not credentials.
-const KEY_NAMES = /(pass(word|wd)?|secret|api[_-]?key|apikey|auth(orization)?|credential|private[_-]?key|cookie)/i;
-const TOKEN_NAME = /token/i;
-// A count of tokens: plural name, or a count/limit word next to token. Kept only when the value is a number.
-const TOKEN_COUNT_NAME = /tokens|token[_-]?(count|limit|usage|budget|total|used)/i;
-// Words that say how a figure stands; a value that is only one of these holds no secret.
-const STATE_WORDS = new Set(["observed", "estimated", "stale", "unavailable", "conflicting"]);
+// A key name is read as whole words (snake_case, kebab-case and camelCase are split), never as a substring: `tests_passed`,
+// `author`, `bypass_cache`, `tokens_per_second` and `token_usage` hold no credential. A name is a credential holder when one
+// of its words is a credential word, or when `token` comes alone or after a word that says what kind of token it is.
+// Key-shaped values are caught by their shape (TEXT_PATTERNS) under any name.
+const CREDENTIAL_WORDS = new Set(["password", "passwd", "passphrase", "pwd", "secret", "secrets", "credential", "credentials", "cookie", "cookies", "authorization", "apikey", "privatekey", "bearer", "jwt"]);
+const TOKEN_KINDS = new Set(["access", "auth", "refresh", "id", "session", "bearer", "csrf", "xsrf", "api", "bot", "oauth", "client", "login", "service", "personal", "secret", "private", "github", "gitlab", "slack", "npm", "aws", "openai", "anthropic", "google", "gcp", "hf", "pat", "x"]);
+// A word that says the field is a figure or a label about the thing, not the thing: a count, a limit, a state.
+const MEASURE_WORDS = new Set(["count", "counts", "total", "limit", "usage", "used", "budget", "state", "standing", "size", "length", "ttl", "expires", "expiry", "enabled", "present", "type", "per", "rate", "max", "min", "number", "num", "age"]);
+// Words that, next to `key`, make a credential.
+const KEY_KINDS = new Set(["api", "private", "secret", "ssh", "signing", "encryption", "access"]);
+
+function nameWords(k: string): string[] {
+  return k.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
 
 function isSecretKey(k: string, x: unknown): boolean {
-  // Nothing to hide in a null or a missing value (a token that is not there, a figure that is unavailable).
+  // Nothing to hide in a null or a missing value (a token that is not there). A credential name hides any other type.
   if (x === null || x === undefined) return false;
-  if (KEY_NAMES.test(k)) return true;
-  if (!TOKEN_NAME.test(k)) return false;
-  if (typeof x === "number" && TOKEN_COUNT_NAME.test(k)) return false;
-  if (typeof x === "string" && /(state|standing)$/i.test(k) && STATE_WORDS.has(x)) return false;
-  return true;
+  const w = nameWords(k);
+  if (w.length === 0) return false;
+  if (w.some((x2) => MEASURE_WORDS.has(x2))) return false;
+  if (w.some((x2) => CREDENTIAL_WORDS.has(x2))) return true;
+  if (w.length === 1 && (w[0] === "pass" || w[0] === "auth" || w[0] === "token")) return true;
+  const i = w.indexOf("token");
+  if (i > 0 && TOKEN_KINDS.has(w[i - 1])) return true;
+  if (i >= 0 && (w[i + 1] === "value" || w[i + 1] === "string")) return true;
+  const j = w.indexOf("key");
+  if (j > 0 && KEY_KINDS.has(w[j - 1])) return true;
+  return false;
 }
 
 // `name: value`, `name=value` and `"name": "value"` written inside text, for names that hold credentials.
