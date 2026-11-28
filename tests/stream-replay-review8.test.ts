@@ -19,7 +19,7 @@ async function start(extra: Record<string, string>): Promise<Srv> {
   const env = testEnv(dir, { OBS_PORT: String(port), OBS_HOST: "127.0.0.1", OBS_AUTH_TOKEN: TOKEN, ...extra });
   const proc = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "apps/observability/server.ts")], { stdout: "ignore", stderr: "ignore", env });
   cleanup.push(() => { proc.kill(); rmSync(dir, { recursive: true, force: true }); });
-  const base = `http://127.0.0.1:${port}`;
+  const base = `http://${extra.OBS_HOST === "::1" ? "[::1]" : "127.0.0.1"}:${port}`;
   await until(async () => (await fetch(`${base}/health`)).ok);
   let counter = 0;
   const post: Srv["post"] = async (session, n, opts = {}) => {
@@ -174,3 +174,13 @@ test("finding 7: OBS_STREAM_UNREAD_BYTES below the window budget is raised to it
   expect(closed(fs)).toBe(false);
   expect(evIds(fs).length).toBe(1);
 }, 30000);
+
+test("M14: a reader on an IPv6 connection is credited from /proc/net/tcp6, so it is not cut at the unread cap while it reads everything", async () => {
+  const s = await start({ OBS_HOST: "::1", OBS_STREAM_QUEUE_BYTES: "60000", OBS_STREAM_UNREAD_BYTES: "60000", OBS_STREAM_WINDOW_MS: "300", OBS_STREAM_SAMPLE_MS: "50" });
+  const got = s.read("?session_id=s-m14", {}, (f) => evIds(f).length >= 10 || closed(f), 20000);
+  await Bun.sleep(300);
+  for (let i = 0; i < 10; i++) { await s.post("s-m14", 1, { filler: WORDS(20000) }); await Bun.sleep(400); } // 200 KB in all, over the 60 KB cap
+  const fs = await got;
+  expect(closed(fs), "not closed by the unread cap").toBe(false);
+  expect(evIds(fs).length).toBe(10);
+}, 60000);
