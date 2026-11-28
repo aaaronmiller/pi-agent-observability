@@ -198,9 +198,14 @@ class EventQueue {
   public push(event: any) {
     // Written to the capture buffer (an owner-only file) and never waits on the store; a full buffer
     // drops its oldest captures and records each loss (REQ-146). Nothing here reads the buffer back or waits on the network.
-    this.buffer.append(toEnvelopeForm({ ...event, session_class: event.session_class ?? sessionClassOf(undefined) }, "pi"));
-    this.pending++;
-    this.scheduleFlush(this.pending >= 50 ? 0 : undefined);
+    // Nothing that goes wrong here may reach the host agent: a busy lock, a full disk or a refused file is logged and the event is not captured.
+    try {
+      this.buffer.append(toEnvelopeForm({ ...event, session_class: event.session_class ?? sessionClassOf(undefined) }, "pi"));
+      this.pending++;
+    } catch (err) {
+      try { this.onPostFailed(err); } catch { /* the log is best effort */ }
+    }
+    try { this.scheduleFlush(this.pending >= 50 ? 0 : undefined); } catch { /* a timer that cannot be set is not an error of the host */ }
   }
 
   private circuitOpen(): boolean { return Date.now() < this.circuitOpenUntil; }
@@ -219,6 +224,8 @@ class EventQueue {
   /** Sends one batch, never throws. `force` ignores an open circuit (the last try at shutdown). */
   public async flush(force = false) {
     if (this.isFlushing) return;
+    // A bounded piece of the buffer's upkeep (dropping the oldest records at the limit, swapping in a smaller file) runs here, off the emit path.
+    try { this.buffer.maintain(10); } catch (err) { try { this.onPostFailed(err); } catch { /* best effort */ } }
     if (!force && this.circuitOpen()) { this.scheduleFlush(); return; }
     this.isFlushing = true;
     const controller = new AbortController();

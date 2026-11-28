@@ -2,7 +2,7 @@
  * Owner-only local state helpers: folders at mode 0700, files at mode 0600, atomic replacement,
  * and a refusal to follow a link anywhere on the way. Used by every module that keeps local state.
  */
-import { closeSync, constants, chmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmdirSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, constants, chmodSync, fstatSync, ftruncateSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmdirSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 
@@ -94,6 +94,49 @@ export function writeOwnerInPlace(path: string, data: string): void {
     if (!st.isFile() || (st.mode & 0o077) !== 0 || st.nlink > 1) throw new Error("state file is not an owner-only regular file");
     writeSync(fd, data, 0);
   } finally { closeSync(fd); }
+}
+
+/**
+ * Writes a small record in place: the data and a newline from the start of the file, then the file is cut to that length. A reader
+ * takes the first line only, so a stale tail left by a crash between the two calls is never read. No fsync: the record is only a hint
+ * or a progress mark whose damage its reader detects.
+ */
+export function writeOwnerRecord(path: string, data: string): void {
+  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | NOFOLLOW | NONBLOCK, 0o600);
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || (st.mode & 0o077) !== 0 || st.nlink > 1) throw new Error("state file is not an owner-only regular file");
+    const line = `${data}\n`;
+    writeSync(fd, line, 0);
+    if (st.size > Buffer.byteLength(line)) ftruncateSync(fd, Buffer.byteLength(line));
+  } finally { closeSync(fd); }
+}
+
+/** Size of a regular file with no link followed; -1 when it is missing or is not a regular file. */
+export function ownerFileSize(path: string): number {
+  try { const st = lstatSync(path); return st.isFile() ? st.size : -1; } catch { return -1; }
+}
+
+/** Makes the finished file `tmp` the file `path`: syncs it, then one rename. Refuses when `path` is a link or not a regular file. */
+export function promoteOwnerFile(tmp: string, path: string): void {
+  try {
+    const st = lstatSync(path);
+    if (st.isSymbolicLink()) throw new Error("state file is a link");
+    if (!st.isFile()) throw new Error("state file is not a regular file");
+  } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+  const fd = openSync(tmp, constants.O_RDWR | NOFOLLOW);
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+  renameSync(tmp, path);
+}
+
+/** Removes a regular file without following a link; true when something was removed. A missing file is not an error. */
+export function removeOwnerFile(path: string): boolean {
+  try {
+    const st = lstatSync(path);
+    if (st.isDirectory()) return false;
+    unlinkSync(path);
+    return true;
+  } catch { return false; }
 }
 
 /** Read any regular file with no link followed (for a file another tool wrote). Returns null when it does not exist. */

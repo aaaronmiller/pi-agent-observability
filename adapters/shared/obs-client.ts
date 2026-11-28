@@ -163,6 +163,8 @@ export class ObsClient {
   private readonly maxBackoffMs = 5000;
   private consecutiveFailures = 0;
   private isFlushing = false;
+  /** Emits of this process not yet followed by a send: it picks the send delay without reading the buffer. */
+  private emittedSinceFlush = 0;
   private readonly seqSource: SeqSource;
   private readonly machineId = machineIdOrUnavailable();
 
@@ -192,6 +194,8 @@ export class ObsClient {
     // The sequence comes from the saved producer state: it rises by one per event, is written before the
     // event is buffered, and continues across the short-lived processes of the hook adapters.
     let envelope!: ObsEventEnvelope<P>;
+    // Redaction (the costly part) is done before the lock is taken: the lock covers only the sequence number and the append.
+    const clean = redactValue(payload) as P;
     // The sequence number is taken and the record appended under one lock, so processes sharing the
     // buffer never skip, repeat or reorder a number.
     this.buffer.appendWith(() => {
@@ -208,7 +212,7 @@ export class ObsClient {
         tags: this.sessionInfo.tags,
         provider: this.sessionInfo.provider,
         model: this.sessionInfo.model,
-        payload: redactValue(payload) as P,
+        payload: clean,
         seq,
         producer_id: this.seqSource.producerId,
         producer_epoch: this.seqSource.epoch,
@@ -217,6 +221,7 @@ export class ObsClient {
       };
       return this.toWire(envelope as ObsEventEnvelope);
     });
+    this.emittedSinceFlush++;
     this.scheduleFlush();
     return envelope;
   }
@@ -238,43 +243,51 @@ export class ObsClient {
   /** How many captured events are waiting for the store. */
   buffered(): number { return this.buffer.count(); }
 
+  /** Runs a bounded piece of the buffer's upkeep (dropping the oldest records, swapping in a smaller file); a failure is logged and never stops a send. */
+  private upkeep(budgetMs: number): void {
+    try { this.buffer.maintain(budgetMs); } catch (err) { console.error("[obs-client] buffer upkeep failed:", (err as Error).message); }
+  }
+
   /** Force-send waiting events now. They leave the buffer only when the store has taken them. */
   async flush(): Promise<void> {
-    if (this.isFlushing || this.buffer.count() === 0) return;
-    this.isFlushing = true;
+    this.upkeep(10);
+    await this.sendOnce(Infinity);
+  }
 
-    const batch = this.buffer.peek(50);
+  /** One send of up to 50 waiting events. `stopAt` (a clock time in ms) caps how long the request may take. */
+  private async sendOnce(stopAt: number): Promise<"empty" | "ok" | "failed"> {
+    if (this.isFlushing) return "failed";
+    this.isFlushing = true;
+    this.emittedSinceFlush = 0;
     try {
+      const batch = this.buffer.peek(50);
+      if (batch.length === 0) return "empty";
       const target = loopbackIntake(this.serverUrl);
       if (!target.ok) throw new Error(`intake address refused: ${target.reason}`);
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (this.token) headers["Authorization"] = `Bearer ${this.token}`;
-
-      const res = await fetch(`${target.url}/events`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(batch),
-        // An unreachable host can hold a connect for over a minute; fail fast and let backoff retry.
-        signal: AbortSignal.timeout(5000),
-      });
-
+      // An unreachable host can hold a connect for over a minute; fail fast and let backoff retry. A hook with a deadline gives the request only what is left of it.
+      const allowed = Math.max(1, Math.min(5000, stopAt - Date.now()));
+      const res = await fetch(`${target.url}/events`, { method: "POST", headers, body: JSON.stringify(batch), signal: AbortSignal.timeout(allowed) });
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-
       this.buffer.ack(batch);
       this.consecutiveFailures = 0;
       this.backoffMs = 250;
+      return "ok";
     } catch (err) {
       this.consecutiveFailures++;
       console.error(`[obs-client] POST failed (attempt ${this.consecutiveFailures}):`, (err as Error).message);
       this.backoffMs = Math.min(this.backoffMs * 2, this.maxBackoffMs);
+      return "failed";
     } finally {
       this.isFlushing = false;
     }
   }
 
   /**
-   * Send everything waiting. With a deadline (ms), stop at it so a one-shot hook never hangs on an
-   * unreachable store; what is left stays in the buffer for the next adapter run (REQ-146), nothing is dropped.
+   * Send everything waiting. With a deadline (ms), stop at it so a one-shot hook never hangs on an unreachable store, and give up at
+   * the first failed send (the store is down, so a retry inside the deadline would only wait): what is left stays in the buffer for
+   * the next adapter run (REQ-146), nothing is dropped. Without a deadline, a failed send is retried after a pause until the store answers.
    */
   async drain(deadlineMs?: number): Promise<void> {
     if (this.flushTimer) {
@@ -282,13 +295,15 @@ export class ObsClient {
       this.flushTimer = null;
     }
     const stopAt = deadlineMs === undefined ? Infinity : Date.now() + deadlineMs;
-    while (this.buffer.count() > 0) {
-      if (Date.now() >= stopAt) {
-        console.error(`[obs-client] kept ${this.buffer.count()} events in the buffer: server unreachable`);
-        return;
+    this.upkeep(deadlineMs === undefined ? 10 : Math.max(1, Math.min(10, Math.floor(deadlineMs / 3))));
+    for (;;) {
+      if (Date.now() >= stopAt) { console.error("[obs-client] events stay in the buffer: the deadline passed"); return; }
+      const r = await this.sendOnce(stopAt);
+      if (r === "empty") return;
+      if (r === "failed") {
+        if (deadlineMs !== undefined) { console.error("[obs-client] events stay in the buffer: server unreachable"); return; }
+        await new Promise((res) => setTimeout(res, 200));
       }
-      await this.flush();
-      if (this.buffer.count() > 0) await new Promise(r => setTimeout(r, 200));
     }
   }
 
@@ -296,8 +311,8 @@ export class ObsClient {
     if (this.flushTimer) return;
     this.flushTimer = setTimeout(() => {
       this.flushTimer = null;
-      this.flush();
-    }, this.buffer.count() >= 10 ? 0 : this.backoffMs);
+      void this.flush();
+    }, this.emittedSinceFlush >= 10 ? 0 : this.backoffMs);
   }
 }
 

@@ -37,17 +37,20 @@ describe("capture buffer", () => {
     expect(statSync(b.path).mode & 0o777).toBe(0o600);
     expect(statSync(join(d, "buf")).mode & 0o777).toBe(0o700);
     for (let i = 4; i <= 40; i++) b.append(wire(i, 100));
+    b.settle(); // the upkeep is a separate bounded step (review 4, finding 1): an emit only appends
     expect(statSync(b.path).size).toBeLessThanOrEqual(2000 + 700);
   });
   test("when full, the oldest are dropped and one loss record states the range and count, for the first loss and every later one", () => {
     const d = dir();
     const b = new CaptureBuffer(join(d, "buf"), "producer-a", { limitBytes: 1200, machineId: "machine-a", lossEvent: lossBuilder });
     for (let i = 1; i <= 30; i++) b.append(wire(i, 100));
+    b.settle();
     const first = b.losses.length;
     expect(first).toBeGreaterThanOrEqual(1);
     expect(b.losses[0]).toMatchObject({ machine_id: "machine-a", session_id: "session-1", from_seq: 1 });
     expect(b.losses[0].count_dropped).toBe(b.losses[0].to_seq - b.losses[0].from_seq + 1);
     for (let i = 31; i <= 60; i++) b.append(wire(i, 100));
+    b.settle();
     expect(b.losses.length).toBeGreaterThan(first);
     // every loss is also in the buffer as a risk event, so it reaches the store
     const lines = readFileSync(b.path, "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -59,6 +62,7 @@ describe("capture buffer", () => {
     const d = dir();
     const b = new CaptureBuffer(join(d, "buf"), "producer-h", { limitBytes: 800, machineId: "machine-a", lossEvent: lossBuilder });
     for (let i = 1; i <= 20; i++) b.append({ ...wire(i, 100), session_id: "session-headless" });
+    b.settle();
     expect(b.losses.length).toBeGreaterThan(0);
     expect(b.losses[0].session_id).toBe("session-headless");
   });
@@ -79,7 +83,7 @@ describe("capture buffer", () => {
     } finally { srv.stop(true); }
   });
 
-  test("drain check (plan, Complexity Tracking): two sessions buffer with the store stopped, both end, the store starts, one adapter run delivers every buffered event", async () => {
+  test("drain check (plan, Complexity Tracking): two sessions buffer with the store stopped, both end, the store starts, the adapter runs deliver every buffered event", async () => {
     const d = dir();
     const store = openEventStore(join(d, "store", "events.sqlite"));
     const saved = process.env.OBS_LOCAL_STATE;
@@ -96,11 +100,18 @@ describe("capture buffer", () => {
       expect(before).toBe(8);
       up = true;
       const hook = join(import.meta.dir, "fixtures/hooks/claude-session-start.json");
-      const p = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "adapters/claude-code.ts")], {
-        stdin: Bun.file(hook), stdout: "pipe", stderr: "pipe",
-        env: { PATH: process.env.PATH!, HOME: d, OBS_LOCAL_STATE: join(d, "local"), OBS_SERVER_URL: `http://127.0.0.1:${srv.port}` },
-      });
-      await p.exited;
+      // The hook's send is best effort with a short deadline (review 4, finding 2): what one run cannot send stays buffered for the
+      // next run. So the check is that the adapter runs deliver every buffered event, in as many runs as the deadline needs.
+      let runs = 0;
+      const delivered = () => store.allEvents().filter((e) => e.name === "message.custom" || e.payload.custom_type === "x").length;
+      while (delivered() < 8 && runs < 12) {
+        runs++;
+        const p = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "adapters/claude-code.ts")], {
+          stdin: Bun.file(hook), stdout: "pipe", stderr: "pipe",
+          env: { PATH: process.env.PATH!, HOME: d, OBS_LOCAL_STATE: join(d, "local"), OBS_SERVER_URL: `http://127.0.0.1:${srv.port}` },
+        });
+        await p.exited;
+      }
       // 8 buffered + the adapter run's own events
       expect(store.countEvents()).toBeGreaterThanOrEqual(8);
       expect(store.allEvents().filter((e) => e.name === "message.custom" || e.payload.custom_type === "x").length).toBe(8);

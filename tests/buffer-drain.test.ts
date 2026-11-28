@@ -17,24 +17,23 @@ const fill = (b: CaptureBuffer, n: number) => { for (let i = 0; i < n; i++) b.ap
 const fillFast = (b: CaptureBuffer, n: number) => { writeFileSync(b.path, Array.from({ length: n }, (_, i) => JSON.stringify(ev(i))).join("\n") + "\n", { mode: 0o600 }); };
 
 describe("draining the buffer", () => {
-  test("a drain of many events is fast and no single step stalls", () => {
+  test("a drain of many events rewrites nothing until the last ack: the file keeps its inode and size, only the head record moves", () => {
+    // Review 4, finding 10: no rate and no wall-clock bound (both moved with the load of the machine). What made the old drain slow was a
+    // rewrite of the whole file per ack, and that is counted here: the file is the same file after every ack but the one that empties it.
     const d = dir();
     const b = make(d);
     fillFast(b, 12_000);
-    let worst = 0, taken = 0;
-    const t0 = performance.now();
+    const before = statSync(b.path);
+    let taken = 0, steps = 0;
     for (;;) {
-      const t = performance.now();
       const batch = b.peek(50);
       if (batch.length === 0) break;
       b.ack(batch);
-      taken += batch.length;
-      worst = Math.max(worst, performance.now() - t);
+      taken += batch.length; steps++;
+      if (taken < 12_000) { const now = statSync(b.path); expect(now.ino).toBe(before.ino); expect(now.size).toBe(before.size); expect(now.mtimeMs).toBe(before.mtimeMs); }
     }
-    const seconds = (performance.now() - t0) / 1000;
     expect(taken).toBe(12_000);
-    expect(taken / seconds).toBeGreaterThan(5_000); // before the fix about 600 per second at this size, and falling as the buffer grows
-    expect(worst).toBeLessThan(150);                // before the fix every step reread and rewrote the whole file
+    expect(steps).toBe(240);
     expect(b.count()).toBe(0);
   }, 60_000);
 
