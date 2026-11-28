@@ -78,14 +78,17 @@ function depthOk(v: unknown, d = 0): boolean {
   return true;
 }
 
+const VERSION_FORM = /^[0-9]{1,4}(\.[0-9]{1,4}){0,2}$/;
+
 export function validateEvent(input: unknown): Validation {
   const bad = (reason: RefusalReason, source: string, version: string | null, detail: string): Validation =>
     ({ ok: false, refusal_reason: reason, source, envelope_version: version, detail });
   if (input === null || typeof input !== "object" || Array.isArray(input)) return bad("invalid_event", "unknown", null, "not an object");
   const e = input as Record<string, unknown>;
   const source = plain(e.source) ? e.source : "unknown";
-  const ver = typeof e.envelope_version === "string" && e.envelope_version.length <= 32 ? e.envelope_version : null;
-  if (typeof e.envelope_version !== "string" || !/^[0-9A-Za-z._-]{1,32}$/.test(e.envelope_version)) return bad("invalid_version", source, null, "envelope_version missing or malformed");
+  // A version is digits and dots only (1, 1.2, 1.2.3): anything else could carry a secret into the refusal record, so it is never kept.
+  const ver = typeof e.envelope_version === "string" && VERSION_FORM.test(e.envelope_version) ? e.envelope_version : null;
+  if (ver === null) return bad("invalid_version", source, null, "envelope_version missing or malformed");
   if (e.envelope_version !== ENVELOPE_VERSION) return bad("unknown_version", source, ver, "envelope_version not supported");
   for (const k of Object.keys(e)) if (!ALLOWED.has(k)) return bad("invalid_event", source, ver, "an unknown field is present"); // the name is not echoed: it may hold a secret
   for (const k of REQUIRED_TEXT) if (!plain(e[k])) return bad("invalid_event", source, ver, `${k} missing or malformed`);

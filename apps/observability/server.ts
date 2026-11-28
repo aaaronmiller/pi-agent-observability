@@ -217,7 +217,7 @@ function ingestEvent(event: ObsEvent): string | null {
 
 /** Every text field of a legacy event is scrubbed before it is stored: key-shaped values and home folders are removed. */
 function scrubLegacy(evt: any): void {
-  for (const k of ["event_id", "session_id", "cwd", "session_file", "agent_name", "pool", "model", "provider"]) {
+  for (const k of ["event_id", "type", "ts", "session_id", "cwd", "session_file", "agent_name", "pool", "model", "provider"]) {
     if (typeof evt[k] === "string") evt[k] = redactText(evt[k]);
   }
   if (Array.isArray(evt.tags)) evt.tags = evt.tags.map((t: unknown) => (typeof t === "string" ? redactText(t) : t));
@@ -530,7 +530,7 @@ async function handle(req: Request, client = "unknown"): Promise<Response> {
         parsed.projects.some((p: any) => !p || typeof p.name !== "string")) {
       return jsonResponse({ error: "expected {generatedAt, projects: [{name, ...}]}" }, 400);
     }
-    const snapshot = { ...parsed, receivedAt: new Date().toISOString() };
+    const snapshot = { ...(redactValue(parsed) as Record<string, unknown>), receivedAt: new Date().toISOString() }; // key-shaped values and home folders are removed before the snapshot is kept
     try { atomicWriteOwnerOnly(PROJECTS_PATH, JSON.stringify(snapshot)); } catch { return jsonResponse({ error: "the snapshot file was refused" }, 500); }
     return jsonResponse({ stored: parsed.projects.length, receivedAt: snapshot.receivedAt });
   }
