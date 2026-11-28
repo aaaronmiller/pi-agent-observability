@@ -15,7 +15,7 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "obs-streams-"));
   port = freePort();
   const env = testEnv(dir, { OBS_PORT: String(port), OBS_HOST: "127.0.0.1", OBS_AUTH_TOKEN: TOKEN, OBS_AUTH_TOKEN_READ_ONLY: OTHER, OBS_STREAM_HEARTBEAT_MS: "400", OBS_MAX_STREAMS: "5", OBS_MAX_STREAMS_PER_TOKEN: "3", OBS_STREAM_QUEUE_BYTES: "262144", OBS_MAX_IN_FLIGHT: "8", OBS_MAX_IN_FLIGHT_PER_CLIENT: "5" });
-  proc = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "apps/observability/server.ts")], { stdout: "ignore", stderr: process.env.OBS_DEBUG_STREAM === "1" ? "inherit" : "ignore", env: { ...env, ...(process.env.OBS_DEBUG_STREAM === "1" ? { OBS_DEBUG_STREAM: "1", ...(process.env.OBS_DEBUG_STREAM_END ? { OBS_DEBUG_STREAM_END: process.env.OBS_DEBUG_STREAM_END } : {}) } : {}) } });
+  proc = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "apps/observability/server.ts")], { stdout: "ignore", stderr: process.env.OBS_DEBUG_STREAM === "1" ? "inherit" : "ignore", env: { ...env, ...(process.env.OBS_DEBUG_STREAM === "1" ? { OBS_DEBUG_STREAM: "1" } : {}) } });
   base = `http://127.0.0.1:${port}`;
   await until(async () => (await fetch(`${base}/health`)).ok);
 }, 30000);
