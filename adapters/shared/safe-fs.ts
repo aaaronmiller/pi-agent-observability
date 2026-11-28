@@ -166,17 +166,20 @@ function removeLock(lock: string): void {
 
 /**
  * Breaks a stale lock so that two processes can never both believe they broke it. A lock is stale when it is old
- * and its holder is gone; a lock whose holder process is alive is never broken. Breaking is itself guarded by an
+ * and its holder is gone, or at once when the recorded holder is provably gone; a lock whose holder process is alive is never broken. Breaking is itself guarded by an
  * exclusive claim folder; the judgement is made again under the claim, so a fresh lock taken by another process
  * after this one first looked is never removed. Returns true when the caller should try to take the lock again at once.
  */
 function breakStale(lock: string, staleMs: number, opts: LockOptions): boolean {
   const judge = (): "gone" | "stale" | "held" => {
-    let old = false;
-    try { old = Date.now() - statSync(lock).mtimeMs > staleMs; } catch { return "gone"; }
-    if (!old) return "held";
+    let ageMs = 0;
+    try { ageMs = Date.now() - statSync(lock).mtimeMs; } catch { return "gone"; }
     const owner = readOwner(lock);
-    return owner && holderAlive(owner) ? "held" : "stale"; // no owner file: the lock is being made, or is from before owners were kept; age decides
+    // A recorded holder (process number plus start time) that is provably gone: the lock is free now, however young it is.
+    if (owner && !holderAlive(owner)) return "stale";
+    if (owner) return "held"; // alive, or liveness cannot be told: never broken
+    // No owner file: the lock is being made, or is from before owners were kept; liveness is unknown, so age decides.
+    return ageMs > staleMs ? "stale" : "held";
   };
   const first = judge();
   if (first === "gone") return true;

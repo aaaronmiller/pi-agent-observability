@@ -59,3 +59,33 @@ test("three real processes: a holder that outlives the stale age is waited for, 
   expect(at(second, "in")).toBeGreaterThanOrEqual(at(first, "out"));
   expect(existsSync(join(d, ".lock"))).toBe(false);
 }, 60000);
+
+// Second review, finding 7: a holder known to be dead is replaced at once; the wait stays only when liveness is unknown.
+test("a lock whose recorded holder is provably gone is taken at once, however young it is", () => {
+  const d = tmp();
+  const lock = join(d, ".lock");
+  mkdirSync(lock);
+  writeFileSync(join(lock, "owner"), `2147483000 - dead-token\n`); // fresh lock, dead holder
+  const t = Date.now();
+  expect(withLock(d, () => "got it", 3000)).toBe("got it");
+  expect(Date.now() - t).toBeLessThan(500);
+});
+
+test("a lock whose holder was a real process that was killed is taken at once", async () => {
+  const d = tmp();
+  const holder = Bun.spawn(["bun", "-e", `import { withLock } from ${JSON.stringify(join(import.meta.dir, "../adapters/shared/safe-fs"))}; withLock(${JSON.stringify(d)}, () => { console.log("held"); Bun.sleepSync(60000); }, 3000);`], { stdout: "pipe", stderr: "ignore" });
+  const reader = holder.stdout.getReader();
+  await reader.read(); // "held"
+  holder.kill(); await holder.exited;
+  const t = Date.now();
+  expect(withLock(d, () => "got it", 3000)).toBe("got it");
+  expect(Date.now() - t).toBeLessThan(500);
+});
+
+test("a lock with no readable owner is still waited for (liveness unknown), and a live holder is never broken", () => {
+  const d = tmp();
+  mkdirSync(join(d, ".lock")); // no owner file: being made, or from before owners were kept
+  const t = Date.now();
+  expect(() => withLock(d, () => "never", 300)).toThrow("state lock busy");
+  expect(Date.now() - t).toBeGreaterThanOrEqual(290);
+});
