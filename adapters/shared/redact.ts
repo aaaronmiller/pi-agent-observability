@@ -11,6 +11,22 @@ export const REDACTED = "[redacted]";
  * run (a lookbehind, not a word boundary), so none starts in the middle of a run it has already scanned.
  */
 export const MAX_SCAN_CHARS = 128 * 1024;
+const PARTIAL_WORD_MAX = 256;
+
+/**
+ * Cuts text to at most `max` characters without leaving half a secret behind: when the cut falls inside a run of non-space
+ * characters, that whole trailing run (up to 256 characters of it) is dropped too, so a key cut in two never keeps its first half. A
+ * secret that starts before the cut and ends after it is gone entirely. The caller says that text was cut; nothing past the cut is kept.
+ */
+export function cutAtBoundary(s: string, max: number): { text: string; cut: boolean } {
+  if (s.length <= max) return { text: s, cut: false };
+  let end = max;
+  if (!/\s/.test(s[max] ?? " ") && !/\s/.test(s[max - 1] ?? " ")) {
+    const floor = Math.max(0, max - PARTIAL_WORD_MAX);
+    while (end > floor && !/\s/.test(s[end - 1])) end--;
+  }
+  return { text: s.slice(0, end), cut: true };
+}
 const LONG_RUN = /[A-Za-z0-9._%+-]{200,}/g;
 const SEPARATOR_ONLY = /^[-._+%]+$/;
 
@@ -97,7 +113,7 @@ const HOME_PATHS = /(?:\/home|\/Users)\/[^\/\s"'`\\\])}>,;]+|[A-Za-z]:[\\\/]User
 
 export function redactText(s: string): string {
   if (typeof s !== "string") return String(s);
-  if (s.length > MAX_SCAN_CHARS) s = s.slice(0, MAX_SCAN_CHARS) + " [truncated]";
+  { const c = cutAtBoundary(s, MAX_SCAN_CHARS); if (c.cut) s = c.text + " [truncated]"; }
   s = s.replace(LONG_RUN, (m) => (SEPARATOR_ONLY.test(m) ? m.slice(0, 3) : REDACTED));
   // A pass runs only when the text holds the characters it needs (a cheap native search), so ordinary text costs a few searches, not thirty scans.
   const lc = s.toLowerCase();

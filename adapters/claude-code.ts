@@ -25,6 +25,7 @@
  */
 
 import { readTailNoFollow } from "./shared/safe-fs";
+import { cutAtBoundary } from "./shared/redact";
 import { ObsClient, type SessionInfo } from "./shared/obs-client.ts";
 import { sessionClassOf } from "./shared/envelope-form.ts";
 
@@ -136,7 +137,7 @@ export function truncateArgs(input: unknown): { args: Record<string, unknown>; t
   let nodes = 0;
   const walk = (v: unknown, depth: number): unknown => {
     if (++nodes > ARG_NODES_MAX) { truncated = true; return undefined; }
-    if (typeof v === "string") { if (v.length > ARG_STRING_MAX) { truncated = true; return v.slice(0, ARG_STRING_MAX); } return v; }
+    if (typeof v === "string") { if (v.length > ARG_STRING_MAX) { truncated = true; return cutAtBoundary(v, ARG_STRING_MAX).text; } return v; }
     if (v === null || typeof v !== "object") return v;
     if (depth >= ARG_DEPTH_MAX) { truncated = true; return "[nested]"; }
     if (Array.isArray(v)) return v.map((x) => walk(x, depth + 1)).filter((x) => x !== undefined);
