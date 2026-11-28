@@ -412,6 +412,7 @@ These come from spec.md (the three NEEDS CLARIFICATION items and the Assumptions
 | H-36 | docs/interface-differences.md D-1; review finding 12 | Views reads a tool call's identity and name from payload fields `call` and `tool`; the contract and every producer here use `tool_call_id` and `tool_name`. The views owner should read the contract's names. Not changed here. |
 | H-37 | docs/interface-differences.md D-2 | Views reads a gap's range as `from` and `to`; the contract names them `missing_from` and `missing_to`. The views owner should read the contract's names, or the contract should rename them if the operator prefers. Not changed here. |
 | H-38 | docs/interface-differences.md D-3 | Views reads the event `agent.figures`; no producer sends it and the contract's event is `status_header.figures`. The views owner should read that event, or the operator rules the name. Not changed here. |
+| H-39 | second review, finding 6; contracts/read-interface.md Aggregate | No producer sends the `run.outcome` event, so the aggregate figure `work_completed` could only ever be an observed 0. It now answers `unavailable` with a reason until a `run.outcome` event has arrived, and counts each run (by `run_id`) once. Who produces run outcomes (the harness task store, H-28) and with which run identifier is for the operator to rule. |
 
 ### Closed by the operator rulings of 2026-11-27
 

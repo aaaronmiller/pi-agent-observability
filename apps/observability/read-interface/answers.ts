@@ -27,6 +27,8 @@ function ownReading(v: unknown): { value: any; state: Reading["state"]; observed
 
 const rd = (e: StoredEvent, subject: string, measure: string, value: any, ctx: Ctx): Reading => {
   const own = ownReading(value);
+  // The word "unavailable" sent as a value says nothing was reported: it is not an observation.
+  if (!own && value === "unavailable") return makeReading({ subject, measure, value: null, state: "unavailable", source: e.source, observed_at: e.occurred_at, reason: "the producer reported it as unavailable" });
   const base = own
     ? makeReading({ subject, measure, value: own.value, state: own.state, source: e.source, observed_at: own.observed_at ?? e.occurred_at, ...(own.reason ? { reason: own.reason } : {}), ...(own.last_known_value !== undefined ? { last_known_value: own.last_known_value } : {}) })
     : makeReading({ subject, measure, value, state: "observed", source: e.source, observed_at: e.occurred_at });
@@ -237,7 +239,7 @@ export const DEFAULT_AGGREGATE_FRESH_SECONDS = 300;
  * The three figures other projects ask for (REQ-129). Definitions (contracts/read-interface.md, Aggregate):
  * - agent_count: sessions that started, have not ended, and sent an event within the freshness window. Sessions silent
  *   for longer are not counted; how many were left out is `excluded_stale`.
- * - work_completed: run outcomes that succeeded. Unavailable only when the store holds no events at all.
+ * - work_completed: run outcomes that succeeded, each run once. Unavailable when the store holds no events at all or no run.outcome event ever arrived (H-39).
  * - tokens_per_second: the latest rate of each counted session, added, where that rate is itself inside the window.
  *   A rate given as a Reading uses its value when its state is observed or estimated. A rate that is not a usable number
  *   is left out and counted in `excluded_unusable`; it never nulls the sum. With no usable rate the answer is unavailable.
@@ -247,15 +249,23 @@ export function aggregateAnswer(store: EventStore, ctx: Ctx) {
   const fresh = (ctx.aggregateFreshSeconds ?? DEFAULT_AGGREGATE_FRESH_SECONDS) * 1000;
   const events = byTime(store.allEvents());
   const at = new Date(ctx.nowMs).toISOString();
-  const started = new Set<string>(), ended = new Set<string>();
+  // A session is running when its latest start is later than its latest end, so one resumed under the same id counts again.
+  const lastStart = new Map<string, number>(), lastEnd = new Map<string, number>();
   const lastAt = new Map<string, number>();
+  const instant = (e: StoredEvent) => {
+    // The time an event names is trusted no further than the time it arrived: a clock in the future cannot keep a session live.
+    const t = Date.parse(e.occurred_at), r = Date.parse(e.received_at);
+    return Number.isNaN(t) ? NaN : Number.isNaN(r) ? t : Math.min(t, r);
+  };
+  const started = new Set<string>();
   for (const e of events) {
     if (!e.session_id) continue;
-    if (e.name === "session.start") started.add(e.session_id);
-    if (e.name === "session.end") ended.add(e.session_id);
-    const t = Date.parse(e.occurred_at);
+    const t = instant(e);
+    if (e.name === "session.start") { started.add(e.session_id); if (!Number.isNaN(t) && t >= (lastStart.get(e.session_id) ?? -Infinity)) lastStart.set(e.session_id, t); }
+    if (e.name === "session.end" && !Number.isNaN(t) && t >= (lastEnd.get(e.session_id) ?? -Infinity)) lastEnd.set(e.session_id, t);
     if (!Number.isNaN(t) && t > (lastAt.get(e.session_id) ?? -Infinity)) lastAt.set(e.session_id, t);
   }
+  const ended = new Set<string>([...lastEnd.keys()].filter((x) => (lastStart.get(x) ?? -Infinity) <= (lastEnd.get(x) as number)));
   const open = [...started].filter((x) => !ended.has(x));
   const live = open.filter((x) => ctx.nowMs - (lastAt.get(x) ?? -Infinity) <= fresh);
   const excluded_stale = open.length - live.length;
@@ -274,8 +284,22 @@ export function aggregateAnswer(store: EventStore, ctx: Ctx) {
     : live.length === 0 ? none("agent_count", started.size === 0 ? "no session has started" : "every running session is silent past the freshness window", { excluded_stale })
     : out("agent_count", live.length, startEvents, { excluded_stale });
 
-  const done = events.filter((e) => e.name === "run.outcome" && (e.payload as any).outcome === "succeeded");
-  const work_completed = events.length === 0 ? none("work_completed", "no events have been received") : out("work_completed", done.length, done, {});
+  // Outcomes are counted once per run: a run id seen again is the same outcome sent twice. Until some producer sends
+  // a run.outcome event at all, the figure cannot rise, so it is unavailable and says why (held H-39), never an observed zero.
+  const outcomes = events.filter((e) => e.name === "run.outcome");
+  const seenRuns = new Set<string>();
+  const done = outcomes.filter((e) => {
+    if ((e.payload as any).outcome !== "succeeded") return false;
+    const id = (e.payload as any).run_id ?? (e.payload as any).run ?? (e.payload as any).outcome_id;
+    if (typeof id !== "string" || id === "") return true;
+    const k = `${e.session_id ?? ""}\u0000${id}`;
+    if (seenRuns.has(k)) return false;
+    seenRuns.add(k);
+    return true;
+  });
+  const work_completed = events.length === 0 ? none("work_completed", "no events have been received")
+    : outcomes.length === 0 ? none("work_completed", "no producer has sent a run.outcome event (held row H-39), so this figure cannot be counted")
+    : out("work_completed", done.length, done, {});
 
   let excluded_unusable = 0, rate_stale = 0;
   const used: StoredEvent[] = [];

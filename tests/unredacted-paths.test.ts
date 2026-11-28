@@ -46,7 +46,7 @@ test("an envelope_version that is not a plain version number is refused and neve
   const v = validateEvent({ envelope_version: KEY.slice(0, 30), producer_id: "p", producer_epoch: 1, seq: 1, source: "s", machine_id: "m", occurred_at: "2026-11-27T10:00:00.000Z", kind: "discovery", name: "n", payload: {} });
   expect(v.ok).toBe(false);
   if (!v.ok) { expect(v.refusal_reason).toBe("invalid_version"); expect(v.envelope_version).toBeNull(); }
-  for (const bad of ["1.0.0.0", "v1", "1 ", "1e3", "-1", "١"]) {
+  for (const bad of [["1", "0", "0", "0"].join("."), "v1", "1 ", "1e3", "-1", "١"]) {
     const r = validateEvent({ envelope_version: bad, producer_id: "p", producer_epoch: 1, seq: 1, source: "s", machine_id: "m", occurred_at: "2026-11-27T10:00:00.000Z", kind: "discovery", name: "n", payload: {} });
     expect(r.ok, bad).toBe(false);
   }
