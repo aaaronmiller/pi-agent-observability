@@ -8,17 +8,18 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, type Socket } from "node:net";
-import { testEnv, freePort, until } from "./harness";
+import { testEnv, freePort, until, collectStderr, closeTimes, idleTimesSet } from "./harness";
 
 const TOKEN = "closing-frame-token-1234567890";
-let dir: string, proc: ReturnType<typeof Bun.spawn>, port: number, base: string;
+let dir: string, proc: ReturnType<typeof Bun.spawn>, port: number, base: string, serverLog: () => string;
 const opened: Socket[] = [];
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "obs-closing-frame-"));
   port = freePort();
-  const env = testEnv(dir, { OBS_PORT: String(port), OBS_HOST: "127.0.0.1", OBS_AUTH_TOKEN: TOKEN, OBS_STREAM_HEARTBEAT_MS: "400" });
-  proc = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "apps/observability/server.ts")], { stdout: "ignore", stderr: "ignore", env });
+  const env = testEnv(dir, { OBS_PORT: String(port), OBS_HOST: "127.0.0.1", OBS_AUTH_TOKEN: TOKEN, OBS_STREAM_HEARTBEAT_MS: "400", OBS_DEBUG_STREAM: "1" });
+  proc = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "apps/observability/server.ts")], { stdout: "ignore", stderr: "pipe", env });
+  serverLog = collectStderr(proc);
   base = `http://127.0.0.1:${port}`;
   await until(async () => (await fetch(`${base}/health`)).ok);
 }, 30000);
@@ -87,14 +88,22 @@ test("under the default budget, a client paused at the close and resumed 0.5, 2 
   });
 }, 90000);
 
-test("a client that never reads again has its socket ended by the server within the hold time (10 s) plus 6 s, not at the runtime's 30 s limit", async () => {
+test("a client that never reads again has its socket ended by the server within 13 s of the server's own close decision (hold 10 s plus 3 s; the idle time set is 10), not at the runtime's 30 s limit", async () => {
   const c = pausedClient();
   await until(async () => c.text().startsWith("HTTP/1.1 200"));
   const cport = c.s.localPort!; // read once: it is undefined after the socket is destroyed
   expect(serverSideState(cport)).toBe("01"); // the server's end is open while the stream is
+  const logFrom = serverLog().length;
   await flood("s-cf-never");
-  const t0 = Date.now();
+  // The clock starts at the server's own close decision (from its log), not when the flood ended: the close comes part-way through the
+  // flood, and a timer started after it let the end come 17.5 s after the close with the hold doubled and still pass.
+  await until(async () => closeTimes(serverLog(), logFrom).length > 0, 10000);
+  const tClose = closeTimes(serverLog(), logFrom)[0];
   // the client never resumes; its own socket would never show the server's end, so the server's side is read from the kernel table
   await until(async () => serverSideState(cport) !== "01", 25000).catch((e) => { throw new Error(`${e.message}; kernel rows: ${rawRows(cport)}`); });
-  expect(Date.now() - t0).toBeLessThan(16_000);
+  const afterClose = Date.now() - tClose;
+  // Stated bound: the hold time (10 s) plus 3 s after the close. No lower bound on the time (the runtime counts idle time from the last
+  // byte the kernel took, which can be before the close); the hold in force is read from the server's log: a hold of 1 s (mutant M07) logs 1.
+  expect(idleTimesSet(serverLog(), logFrom), "per-request idle time the server set for the closed stream").toEqual([10]);
+  expect(afterClose, "end came more than 3 s after the hold time").toBeLessThan(13_000);
 }, 90000);

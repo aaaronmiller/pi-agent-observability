@@ -37,3 +37,27 @@ export async function until(f: () => Promise<boolean>, ms = 15000): Promise<void
   while (Date.now() < end) { try { if (await f()) return; } catch { /* not up yet */ } await Bun.sleep(100); }
   throw new Error("timed out");
 }
+
+/**
+ * Collects what a server started with OBS_DEBUG_STREAM=1 writes to its stderr. Returns a function that gives the text so far.
+ * The stream-close lines carry the server's own timestamp, so a test can measure from the moment the server decided to close
+ * a stream, not from the moment the test stopped feeding it.
+ */
+export function collectStderr(proc: { stderr: unknown }): () => string {
+  let text = "";
+  const s = proc.stderr as ReadableStream<Uint8Array> | undefined;
+  if (s) (async () => { const dec = new TextDecoder(); try { for await (const c of s) text += dec.decode(c); } catch { /* the process ended */ } })();
+  return () => text;
+}
+
+/** Timestamps (ms since the epoch) of the "close decided" lines found after the given offset into the collected log. */
+export function closeTimes(log: string, fromOffset = 0): number[] {
+  const out: number[] = [];
+  for (const m of log.slice(fromOffset).matchAll(/\[stream-debug (\S+)\] server: sub \d+ close decided/g)) out.push(Date.parse(m[1]));
+  return out;
+}
+
+/** The per-request idle times (seconds) the server logged setting for closed streams, after the given offset into the log. */
+export function idleTimesSet(log: string, fromOffset = 0): number[] {
+  return [...log.slice(fromOffset).matchAll(/per-request idle time set to (\d+) s/g)].map((m) => Number(m[1]));
+}
