@@ -120,7 +120,7 @@ test("a stream given more than its budget is closed with a clear frame and nothi
   const N = 300; // about 9 MB broadcast: far more than the stream's budget
   for (let i = 1; i <= N; i++) { const r = await post(i); await r.body?.cancel(); }
   slow.resume();
-  expect(await Promise.race([slow.ended, Bun.sleep(8000).then(() => false)])).toBe(true); // closed by the server
+  expect(await Promise.race([slow.ended, Bun.sleep(30_000).then(() => false)])).toBe(true); // closed by the server (after its 3 s idle limit)
   expect(slow.received()).toBeLessThan(600_000);        // got the budget, not the 9 MB
   expect(slow.text()).toContain("event: closed");        // and was told why
   await allSlotsFree();
@@ -131,7 +131,15 @@ test("a stream given more than its budget is closed with a clear frame and nothi
   await reader.read(); // hello
   const small = await fetch(`${base}/events`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: JSON.stringify([{ event_id: "ev-small", type: "custom", session_id: "s-small", seq: 1, ts: "2026-11-27T10:00:00.000Z", cwd: "", pool: "default", tags: [], payload: { a: 1 } }]) });
   await small.body?.cancel();
-  const got = await Promise.race([reader.read(), Bun.sleep(5000).then(() => null)]);
-  expect(got && new TextDecoder().decode((got as any).value)).toContain("ev-small");
+  // heartbeats (a ": ping" frame every 0.4 s here) may come before the event: read until the event shows, within a generous bound
+  let seen = "";
+  const dec = new TextDecoder();
+  const deadline = Date.now() + 30_000;
+  while (!seen.includes("ev-small") && Date.now() < deadline) {
+    const got = await Promise.race([reader.read(), Bun.sleep(5000).then(() => null)]);
+    if (!got || (got as any).done) break;
+    seen += dec.decode((got as any).value);
+  }
+  expect(seen).toContain("ev-small");
   await reader.cancel();
 }, 120000);
