@@ -1,0 +1,91 @@
+// Independent check 8 of the event stream server: replay (Last-Event-ID) edge cases. Each test starts its own server on a loopback port
+// with its own temporary home, so each can set the stream limits it needs.
+import { afterAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { testEnv, freePort, until } from "./harness";
+
+const TOKEN = "stream-review8-token-1234567890";
+const cleanup: Array<() => void> = [];
+afterAll(() => { for (const f of cleanup) { try { f(); } catch { /* gone */ } } });
+
+type Frame = { id?: string; event?: string; data?: string };
+type Srv = { base: string; post(session: string, n: number, opts?: { filler?: string; tags?: string[] }): Promise<string[]>; read(query: string, headers: Record<string, string>, stop: (f: Frame[]) => boolean, ms?: number): Promise<Frame[]>; status(query: string, headers?: Record<string, string>): Promise<number> };
+
+async function start(extra: Record<string, string>): Promise<Srv> {
+  const dir = mkdtempSync(join(tmpdir(), "obs-r8-"));
+  const port = freePort();
+  const env = testEnv(dir, { OBS_PORT: String(port), OBS_HOST: "127.0.0.1", OBS_AUTH_TOKEN: TOKEN, ...extra });
+  const proc = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "apps/observability/server.ts")], { stdout: "ignore", stderr: "ignore", env });
+  cleanup.push(() => { proc.kill(); rmSync(dir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}`;
+  await until(async () => (await fetch(`${base}/health`)).ok);
+  let counter = 0;
+  const post: Srv["post"] = async (session, n, opts = {}) => {
+    const evs = Array.from({ length: n }, () => { counter++; return { event_id: `r8-${port}-${counter}`, type: "custom", session_id: session, seq: counter, ts: "2026-11-28T10:00:00.000Z", cwd: "", pool: "default", tags: opts.tags ?? [], payload: { n: counter, filler: opts.filler ?? "" } }; });
+    const r = await fetch(`${base}/events`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: JSON.stringify(evs) });
+    if (!r.ok) throw new Error(`post failed ${r.status}`);
+    await r.body?.cancel();
+    return evs.map((e) => e.event_id);
+  };
+  const read: Srv["read"] = async (query, headers, stop, ms = 5000) => {
+    const ctl = new AbortController();
+    const res = await fetch(`${base}/events/stream${query}`, { headers: { authorization: `Bearer ${TOKEN}`, ...headers }, signal: ctl.signal });
+    const frames: Frame[] = [];
+    const dec = new TextDecoder();
+    let buf = "";
+    const timer = setTimeout(() => ctl.abort(), ms);
+    try {
+      const reader = res.body!.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i: number;
+        while ((i = buf.indexOf("\n\n")) >= 0) {
+          const raw = buf.slice(0, i); buf = buf.slice(i + 2);
+          const f: Frame = {};
+          for (const line of raw.split("\n")) { const m = /^(id|event|data): ?(.*)$/.exec(line); if (m) (f as any)[m[1]] = m[2]; }
+          if (f.event || f.id) frames.push(f);
+        }
+        if (stop(frames)) break;
+      }
+    } catch { /* aborted */ } finally { clearTimeout(timer); ctl.abort(); }
+    return frames;
+  };
+  const status: Srv["status"] = async (query, headers = {}) => {
+    const ctl = new AbortController();
+    try { const r = await fetch(`${base}/events/stream${query}`, { headers: { authorization: `Bearer ${TOKEN}`, ...headers }, signal: ctl.signal }); const s = r.status; ctl.abort(); return s; } catch { return 0; }
+  };
+  return { base, post, read, status };
+}
+const kinds = (fs: Frame[]) => fs.map((f) => f.event);
+const evIds = (fs: Frame[]) => fs.filter((f) => f.event === "event").map((f) => JSON.parse(f.data!).event_id as string);
+const closed = (fs: Frame[]) => fs.some((f) => f.event === "closed");
+const WORDS = (bytes: number) => "ab ".repeat(Math.ceil(bytes / 3)); // words: a long run of one character would be scrubbed as a blob
+
+test("finding 1: an event larger than the stream budget is replayed as a skipped frame that carries its id, and the reconnect makes progress", async () => {
+  const s = await start({ OBS_STREAM_QUEUE_BYTES: "20000" });
+  const a = await s.post("s-f1", 1);
+  await s.post("s-f1", 1, { filler: WORDS(27000) });
+  const tail = await s.post("s-f1", 2);
+  const fs = await s.read("?session_id=s-f1", { "last-event-id": "0" }, (f) => evIds(f).length >= 3 || closed(f), 4000);
+  expect(evIds(fs).slice(0, 1)).toEqual(a);
+  const skipped = fs.filter((f) => f.event === "skipped");
+  expect(skipped.length, "the big event is told as skipped").toBe(1);
+  expect(Number(skipped[0].id), "and the skipped frame carries its id").toBeGreaterThan(0);
+  expect(evIds(fs)).toEqual([...a, ...tail]);
+  expect(kinds(fs).indexOf("skipped")).toBe(2); // hello, event, skipped, event, event
+}, 30000);
+
+test("finding 1: a live event larger than the stream budget is also told as a skipped frame with its id", async () => {
+  const s = await start({ OBS_STREAM_QUEUE_BYTES: "20000" });
+  const got = s.read("?session_id=s-f1-live", {}, (f) => f.some((x) => x.event === "skipped"), 4000);
+  await Bun.sleep(300);
+  await s.post("s-f1-live", 1, { filler: WORDS(27000) });
+  const fs = await got;
+  const sk = fs.find((f) => f.event === "skipped");
+  expect(sk, "skipped frame arrived").toBeDefined();
+  expect(Number(sk!.id)).toBeGreaterThan(0);
+}, 30000);

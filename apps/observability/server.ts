@@ -15,6 +15,7 @@ import type { ObsEvent } from "../../shared/types.js";
 import { fromDurableEnvelope, isDurableEnvelope } from "./envelope.js";
 import { openEventStore } from "./db.js";
 import { ingestBatch } from "./intake.js";
+import { runReplay, skippedFrame } from "./stream-replay.js";
 import { loadSettings, settingValue } from "./settings.js";
 import { healthAnswer } from "./versions.js";
 import { sessionStatsReadings } from "./read-interface/stats-readings.js";
@@ -162,17 +163,15 @@ function parseLastEventId(raw: string | null): number | null {
  */
 function replayTo(sub: SSESubscriber, lastId: number) {
   const rows = replayQuery.all({ $last: lastId, $pool: sub.pool ?? null, $session: sub.session_id ?? null, $limit: REPLAY_MAX_EVENTS + 1 } as any) as any[];
-  const enc = new TextEncoder();
-  let n = 0;
-  for (const row of rows) {
-    if (n >= REPLAY_MAX_EVENTS) { closeSubscriber(sub, "replay is larger than one stream carries; reconnect with the last id received"); return; }
-    const ev = rowToEvent(row);
-    if (sub.tag && !(ev.tags ?? []).includes(sub.tag)) continue;
-    const frame = `id: ${row.rid}\nevent: event\ndata: ${JSON.stringify(ev)}\n\n`;
-    if (sub.windowBytes + enc.encode(frame).byteLength > STREAM_QUEUE_BYTES) { closeSubscriber(sub, "replay is larger than one stream carries; reconnect with the last id received"); return; }
-    if (!pushSSE(sub, frame)) return;
-    n++;
-  }
+  runReplay({
+    rows: rows.filter((row) => !sub.tag || (rowToEvent(row).tags ?? []).includes(sub.tag)),
+    maxEvents: REPLAY_MAX_EVENTS,
+    queueBytes: STREAM_QUEUE_BYTES,
+    frameOf: (row) => `id: ${row.rid}\nevent: event\ndata: ${JSON.stringify(rowToEvent(row))}\n\n`,
+    windowBytes: () => sub.windowBytes,
+    push: (frame, first) => pushSSE(sub, frame, first),
+    close: (reason) => closeSubscriber(sub, reason),
+  });
 }
 
 function addSubscriber(
@@ -224,17 +223,18 @@ function closeSubscriber(sub: SSESubscriber, reason = "stream closed") {
   (t as any).unref?.();
 }
 
-/** Gives one subscriber an SSE-formatted frame, within its byte budget for the window. Returns false when the stream is closed. */
-function pushSSE(sub: SSESubscriber, data: string): boolean {
+/** Gives one subscriber an SSE-formatted frame, within its byte budget for the window (`ignoreWindow`: the first replay frame, which must get through). Returns false when the stream is closed. */
+function pushSSE(sub: SSESubscriber, data: string, ignoreWindow = false): boolean {
   if (sub.closed) return false;
   const now = Date.now();
   if (now - sub.windowStart >= STREAM_WINDOW_MS) { sub.windowStart = now; sub.windowBytes = 0; }
   let frame = new TextEncoder().encode(data);
   // One frame bigger than the whole budget is never sent: the stream is told it was skipped (a few bytes) and stays open.
-  if (frame.byteLength > STREAM_QUEUE_BYTES) frame = new TextEncoder().encode(`event: skipped\ndata: {"reason":"event larger than the stream budget"}\n\n`);
+  // The skipped frame keeps the event's id, so a client that reconnects with its last id moves past it.
+  if (frame.byteLength > STREAM_QUEUE_BYTES) frame = new TextEncoder().encode(skippedFrame(/^id: (\d+)\n/.exec(data)?.[1]));
   // The runtime's own queue, where it reports one: a stream whose queue is full is a reader that is not reading.
   if (sub.controller.desiredSize !== null && sub.controller.desiredSize <= 0) { closeSubscriber(sub, "reader is not keeping up with the events sent"); return false; }
-  if (sub.windowBytes + frame.byteLength > STREAM_QUEUE_BYTES) { closeSubscriber(sub, "reader is not keeping up with the events sent"); return false; }
+  if (!ignoreWindow && sub.windowBytes + frame.byteLength > STREAM_QUEUE_BYTES) { closeSubscriber(sub, "reader is not keeping up with the events sent"); return false; }
   if (sub.unread.wouldBe(frame.byteLength) > STREAM_UNREAD_BYTES) { closeSubscriber(sub, "reader has not taken the last bytes sent (unread bytes over the cap)"); return false; }
   try { sub.controller.enqueue(frame); } catch { closeSubscriber(sub); return false; }
   sub.windowBytes += frame.byteLength;
