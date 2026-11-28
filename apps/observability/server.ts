@@ -105,7 +105,8 @@ const subscribers = new Map<number, SSESubscriber>();
 // Caps on streams: in total and for one credential; a queue per stream that is bounded in bytes.
 const envInt = (v: string | undefined, d: number) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? Math.floor(x) : d; };
 /** How long a stream closed for not keeping up may sit idle before the server drops its connection, and so gives back its slot and the memory behind it. */
-const CLOSED_STREAM_IDLE_S = envInt(process.env.OBS_CLOSED_STREAM_IDLE_S, 3);
+// At most 255 s: the runtime refuses a longer per-request idle time, and a timer past about 24 days fires at once (which would give the slot back at once).
+const CLOSED_STREAM_IDLE_S = Math.min(envInt(process.env.OBS_CLOSED_STREAM_IDLE_S, 3), 255);
 let httpServer: { timeout(req: Request, seconds: number): void } | null = null;
 const MAX_STREAMS = envInt(process.env.OBS_MAX_STREAMS, 32);
 const MAX_STREAMS_PER_TOKEN = envInt(process.env.OBS_MAX_STREAMS_PER_TOKEN, 8);
