@@ -438,6 +438,10 @@ CREATE TABLE IF NOT EXISTS unknown_kinds (
   source TEXT NOT NULL, kind_given TEXT NOT NULL, count INTEGER NOT NULL, first_at TEXT NOT NULL, last_at TEXT NOT NULL,
   PRIMARY KEY (source, kind_given)
 );
+CREATE TABLE IF NOT EXISTS reused_sequences (
+  producer_id TEXT NOT NULL, producer_epoch INTEGER NOT NULL, count INTEGER NOT NULL, first_at TEXT NOT NULL, last_at TEXT NOT NULL,
+  PRIMARY KEY (producer_id, producer_epoch)
+);
 CREATE TABLE IF NOT EXISTS alerts (
   alert_id TEXT PRIMARY KEY, rule TEXT NOT NULL, subject TEXT NOT NULL, raised_at TEXT NOT NULL,
   delivery_state TEXT NOT NULL DEFAULT 'pending', delivered_at TEXT, closed_at TEXT
@@ -449,7 +453,9 @@ export type RefusalRow = { source: string; refusal_reason: RefusalReason; envelo
 export type AlertRow = { alert_id: string; rule: string; subject: string; raised_at: string; delivery_state: "pending" | "delivered" | "not_delivered"; delivered_at: string | null };
 
 export interface EventStore {
-  insert(e: EnvelopeEvent, receivedAt: string): "accepted" | "ignored";
+  /** "ignored": the same event again (a resend). "reused": the same (producer, epoch, seq) carrying a different event; it is not stored and is counted. */
+  insert(e: EnvelopeEvent, receivedAt: string): "accepted" | "ignored" | "reused";
+  reusedSequences(): { producer_id: string; producer_epoch: number; count: number; first_at: string; last_at: string }[];
   countEvents(): number;
   allEvents(): StoredEvent[];
   eventsOfSession(sessionId: string): StoredEvent[];
@@ -503,8 +509,18 @@ export function openEventStore(path: string): EventStore {
         $kind: e.kind, $name: e.name, $semconv_version: e.semconv_version ?? null, $payload_json: JSON.stringify(e.payload),
         $locator: e.locator ?? null, $rebuilt: e.rebuilt ? 1 : 0,
       } as any);
-      return r.changes > 0 ? "accepted" : "ignored";
+      if (r.changes > 0) return "accepted";
+      // The key is taken. A resend of the same event is a repeat; a different event under the same key is a reused sequence, and it is counted, not hidden.
+      const old = db.query("SELECT name, machine_id, occurred_at, payload_json FROM events WHERE producer_id = $p AND producer_epoch = $e AND seq = $s")
+        .get({ $p: e.producer_id, $e: e.producer_epoch, $s: e.seq } as any) as any;
+      if (old && (old.name !== e.name || old.machine_id !== e.machine_id || old.occurred_at !== e.occurred_at)) {
+        db.query(`INSERT INTO reused_sequences (producer_id, producer_epoch, count, first_at, last_at) VALUES ($p, $e, 1, $t, $t)
+          ON CONFLICT(producer_id, producer_epoch) DO UPDATE SET count = count + 1, last_at = excluded.last_at`).run({ $p: e.producer_id, $e: e.producer_epoch, $t: receivedAt } as any);
+        return "reused";
+      }
+      return "ignored";
     },
+    reusedSequences: () => db.query("SELECT producer_id, producer_epoch, count, first_at, last_at FROM reused_sequences ORDER BY producer_id, producer_epoch").all() as any[],
     countEvents: () => (db.query("SELECT COUNT(*) AS n FROM events").get() as any).n,
     allEvents: () => (db.query("SELECT * FROM events ORDER BY producer_id, producer_epoch, seq").all() as any[]).map(toStored),
     eventsOfSession: (id) => (db.query("SELECT * FROM events WHERE session_id = $id ORDER BY producer_id, producer_epoch, seq").all({ $id: id } as any) as any[]).map(toStored),

@@ -149,7 +149,7 @@ export function readFileNoFollow(path: string, maxBytes = 1024 * 1024): string |
  * Write to a new, exclusively created, randomly named file at mode 0600 (no link followed) then rename over the
  * target. Refuses when the target is a link or not a regular file. A planted link at any guessable name is never touched.
  */
-export function atomicWriteOwnerOnly(path: string, data: string | Uint8Array): void {
+export function atomicWriteOwnerOnly(path: string, data: string | Uint8Array, sync = true): void {
   try {
     const st = lstatSync(path);
     if (st.isSymbolicLink()) throw new Error("state file is a link");
@@ -161,7 +161,7 @@ export function atomicWriteOwnerOnly(path: string, data: string | Uint8Array): v
   const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW, 0o600);
   try {
     writeSync(fd, data);
-    fsyncSync(fd);
+    if (sync) fsyncSync(fd);
   } finally { closeSync(fd); }
   try { renameSync(tmp, path); } catch (e) { try { unlinkSync(tmp); } catch { /* gone */ } throw e; }
 }

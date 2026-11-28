@@ -8,7 +8,7 @@ export const ENVELOPE_VERSION = "1";
 export const KINDS = ["gate", "steering", "recovery", "delegation", "risk", "discovery", "placement"] as const;
 export type Kind = (typeof KINDS)[number];
 export const STATES = ["observed", "estimated", "stale", "unavailable", "conflicting"] as const;
-export const REFUSAL_REASONS = ["unknown_version", "invalid_version", "invalid_event"] as const;
+export const REFUSAL_REASONS = ["unknown_version", "invalid_version", "invalid_event", "reused_sequence"] as const;
 export type RefusalReason = (typeof REFUSAL_REASONS)[number];
 
 export const MAX_PAYLOAD_BYTES = 65536;

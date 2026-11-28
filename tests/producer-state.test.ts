@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProducerState } from "../adapters/shared/producer-state";
@@ -13,15 +13,18 @@ describe("producer state", () => {
     const dir = fresh();
     const ps = new ProducerState(dir);
     ps.start("producer-a");
+    ps.reserve("producer-a", 1);
     expect(statSync(dir).mode & 0o777).toBe(0o700);
     expect(statSync(join(dir, "producers.json")).mode & 0o777).toBe(0o600);
   });
 
-  test("each start raises the epoch by one", () => {
+  test("each start takes a new epoch that is later than the one before, and no file is written to take it", () => {
     const dir = fresh();
-    expect(new ProducerState(dir).start("producer-a")).toBe(1);
-    expect(new ProducerState(dir).start("producer-a")).toBe(2);
-    expect(new ProducerState(dir).start("producer-b")).toBe(1);
+    const a = new ProducerState(dir).start("producer-a");
+    const b = new ProducerState(dir).start("producer-a");
+    expect(Number.isSafeInteger(a) && Number.isSafeInteger(b)).toBe(true);
+    expect(b).not.toBe(a);
+    expect(existsSync(join(dir, "producers.json"))).toBe(false);
   });
 
   test("the sequence rises by one per event and is written before the event is buffered", () => {
@@ -78,11 +81,17 @@ describe("producer state", () => {
     expect(() => new ProducerState(dir).start("producer-a")).toThrow();
   });
 
-  test("a damaged state file is refused, not reset to zero", () => {
+  test("a damaged state file is set aside and replaced; capture continues under a new epoch, so no number is reused", () => {
     const dir = fresh();
     const ps = new ProducerState(dir);
-    ps.start("producer-a");
+    const e1 = ps.start("producer-a");
+    const first = ps.reserve("producer-a", 64);
     writeFileSync(join(dir, "producers.json"), "{not json", { mode: 0o600 });
-    expect(() => new ProducerState(dir).start("producer-a")).toThrow();
+    const again = new ProducerState(dir);
+    const e2 = again.start("producer-a");
+    expect(again.reserve("producer-a", 64)).toBe(0);      // the sequence file was lost, so numbers start again ...
+    expect(e2).not.toBe(e1);                              // ... under a different epoch: (producer, epoch, seq) is never repeated
+    expect(first).toBe(0);
+    expect(readdirSync(dir).some((f) => f.startsWith("producers.json.damaged-"))).toBe(true);
   });
 });

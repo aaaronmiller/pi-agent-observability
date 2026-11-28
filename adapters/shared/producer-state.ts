@@ -1,15 +1,23 @@
 /**
  * Producer identity that survives short-lived processes (research.md, plan proposal one).
- * Per producer: an epoch that rises by one at each start, and a next sequence number that is
- * written to disk before the event it numbers is buffered, so a crash never reuses a number.
- * The sequence continues across starts; only the epoch tells one start from another.
+ * Per producer: an epoch chosen at each start, and a next sequence number kept on disk.
+ *
+ * Review 4, finding 6: the epoch is a random nonce per process start (the time in milliseconds times 4096, plus 12 random bits), not a
+ * saved counter that rises by one. A producers.json that was deleted, damaged or rolled back can then never make a new start reuse a
+ * (producer, epoch, sequence) triple that an older start used: the epoch no longer depends on the file, and it still rises with time, so
+ * a later start sorts after an earlier one. The sequence file is written without fsync (a lost write only repeats numbers under a
+ * different epoch), so a start and a block reservation cost no disk flush on the hook path. A damaged file is set aside and
+ * replaced, never a reason to stop capturing.
  */
+import { randomInt } from "node:crypto";
+import { renameSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteOwnerOnly, ensureOwnerDir, readOwnerFile, withLock } from "./safe-fs";
 
 type Row = { producer_epoch: number; next_seq: number };
 type Doc = { producers: Record<string, Row> };
 
+let lastEpoch = 0;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 export class ProducerState {
@@ -22,13 +30,19 @@ export class ProducerState {
     const text = readOwnerFile(this.file);
     if (text === null) return { producers: {} };
     let doc: unknown;
-    try { doc = JSON.parse(text); } catch { throw new Error("producer state file is damaged"); }
+    try { doc = JSON.parse(text); } catch { return this.repair(); }
     const p = (doc as Doc)?.producers;
-    if (!p || typeof p !== "object" || Array.isArray(p)) throw new Error("producer state file is damaged");
+    if (!p || typeof p !== "object" || Array.isArray(p)) return this.repair();
     for (const r of Object.values(p)) {
-      if (!Number.isSafeInteger(r?.producer_epoch) || !Number.isSafeInteger(r?.next_seq) || r.next_seq < 0) throw new Error("producer state file is damaged");
+      if (!Number.isSafeInteger(r?.producer_epoch) || !Number.isSafeInteger(r?.next_seq) || r.next_seq < 0) return this.repair();
     }
     return doc as Doc;
+  }
+
+  /** A damaged file is set aside (kept for inspection) and capture starts from an empty one: epochs are nonces, so no number can be reused. */
+  private repair(): Doc {
+    try { renameSync(this.file, `${this.file}.damaged-${Date.now()}`); } catch { /* it is replaced by the next write anyway */ }
+    return { producers: {} };
   }
 
   private update<T>(id: string, f: (row: Row) => T): T {
@@ -39,14 +53,21 @@ export class ProducerState {
       const row = doc.producers[id] ?? { producer_epoch: 0, next_seq: 0 };
       const out = f(row);
       doc.producers[id] = row;
-      atomicWriteOwnerOnly(this.file, JSON.stringify(doc));
+      atomicWriteOwnerOnly(this.file, JSON.stringify(doc), false);
       return out;
     });
   }
 
-  /** A new start: the epoch rises by one. Returns the new epoch. */
+  /** A new start: a fresh epoch nonce, later than every earlier start's and than any epoch the file holds. Checks the folder and the file; writes nothing. */
   start(id: string): number {
-    return this.update(id, (r) => ++r.producer_epoch);
+    if (!NAME.test(id)) throw new Error("producer name must be plain text");
+    ensureOwnerDir(this.dir);   // the folder is made and checked (a link is refused) and the file is checked, as every other call does ...
+    this.load();                // ... so a state that cannot be used is still reported as degraded, not hidden by an epoch that needs no file
+    // Strictly later than any earlier start of this process; across processes the 12 random bits keep two starts in one millisecond apart
+    // (and a reused number would also need the same sequence number, which the saved counter prevents unless the file was lost).
+    const e = Math.max(Date.now() * 4096 + randomInt(4096), lastEpoch + 1);
+    lastEpoch = e;
+    return e;
   }
 
   /** Reserve the next sequence number. It is on disk before this returns. */

@@ -80,6 +80,13 @@ export function ingestBatch(store: EventStore, body: unknown, opts: IntakeOption
     const event = { ...(scrubbed as EnvelopeEvent), payload: opts.redact ? opts.redact(v.event.payload) : v.event.payload };
     const r = store.insert(event, at);
     if (r === "ignored") { answer.ignored++; return; }
+    if (r === "reused") {
+      const src = redactText(event.source);
+      answer.refused.push({ index, source: src, refusal_reason: "reused_sequence" });
+      store.recordRefusal({ source: src, refusal_reason: "reused_sequence", envelope_version: event.envelope_version, received_at: at });
+      recordOwnEvent(store, "event.refused", "risk", { source: src, refusal_reason: "reused_sequence", envelope_version: event.envelope_version, detail: "a different event arrived under a producer, epoch and sequence already stored" }, at);
+      return;
+    }
     answer.accepted++;
     trackArrival(store, event.producer_id, event.producer_epoch, event.seq, at);
     if (v.unknownKind) store.countUnknownKind(event.source, event.kind, at);
