@@ -60,6 +60,16 @@ function serverSideState(clientPort: number): string | null {
   return null;
 }
 
+/** Every row of the kernel tables that belongs to this connection, raw, for a failure message. */
+function rawRows(clientPort: number): string {
+  const hex = (n: number) => n.toString(16).toUpperCase().padStart(4, "0");
+  const out: string[] = [];
+  for (const f of ["/proc/net/tcp", "/proc/net/tcp6"]) {
+    try { for (const line of readFileSync(f, "utf8").split("\n").slice(1)) { const x = line.trim().split(/\s+/); if (x.length > 3 && (x[1].endsWith(":" + hex(clientPort)) || x[2].endsWith(":" + hex(clientPort)))) out.push(`${f.slice(-4)} ${x[1]}>${x[2]} st=${x[3]} q=${x[4]}`); } } catch { /* table missing */ }
+  }
+  return out.join(" ; ") || "no rows";
+}
+
 test("under the default budget, a client paused at the close and resumed 0.5, 2 and 5 s later gets the closing frame and the end", async () => {
   const delays = [500, 2000, 5000];
   const clients = delays.map(() => pausedClient());
@@ -84,7 +94,7 @@ test("a client that never reads again has its socket ended by the server within 
   await flood("s-cf-never");
   const t0 = Date.now();
   // the client never resumes; its own socket would never show the server's end, so the server's side is read from the kernel table
-  await until(async () => serverSideState(c.s.localPort!) !== "01", 25000);
+  await until(async () => serverSideState(c.s.localPort!) !== "01", 25000).catch((e) => { throw new Error(`${e.message}; kernel rows: ${rawRows(c.s.localPort!)}`); });
   expect(Date.now() - t0).toBeLessThan(16_000);
   expect(c.ended()).toBe(false); // it was never read: the end is the server's own act
 }, 90000);

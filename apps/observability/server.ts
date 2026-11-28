@@ -179,7 +179,7 @@ function closeSubscriber(sub: SSESubscriber, reason = "stream closed") {
   // held for CLOSED_STREAM_IDLE_S seconds, which still stops a client that never reads from opening a new stream every round, and the
   // runtime's per-request idle timer is set to the same limit for a client that never reads the rest.
   try { sub.controller.close(); dbg(`sub ${sub.id} closing frame queued and controller.close() ran`); } catch (e) { dbg(`sub ${sub.id} controller.close() threw: ${e}`); }
-  try { if (sub.req && httpServer) httpServer.timeout(sub.req, CLOSED_STREAM_IDLE_S); } catch { removeSubscriber(sub.id); return; }
+  try { if (sub.req && httpServer) { httpServer.timeout(sub.req, CLOSED_STREAM_IDLE_S); dbg(`sub ${sub.id} per-request idle time set to ${CLOSED_STREAM_IDLE_S} s`); } } catch { removeSubscriber(sub.id); return; }
   const t = setTimeout(() => removeSubscriber(sub.id), CLOSED_STREAM_IDLE_S * 1000);
   (t as any).unref?.();
 }

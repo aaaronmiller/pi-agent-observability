@@ -18,7 +18,7 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "obs-never-read-"));
   port = freePort();
   const env = testEnv(dir, { OBS_PORT: String(port), OBS_HOST: "127.0.0.1", OBS_AUTH_TOKEN: TOKEN, OBS_CLOSED_STREAM_IDLE_S: "2", OBS_STREAM_HEARTBEAT_MS: "400" });
-  proc = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "apps/observability/server.ts")], { stdout: "ignore", stderr: "ignore", env });
+  proc = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "apps/observability/server.ts")], { stdout: "ignore", stderr: process.env.OBS_DEBUG_STREAM === "1" ? "inherit" : "ignore", env: { ...env, ...(process.env.OBS_DEBUG_STREAM === "1" ? { OBS_DEBUG_STREAM: "1" } : {}) } });
   base = `http://127.0.0.1:${port}`;
   await until(async () => (await fetch(`${base}/health`)).ok);
 }, 30000);
@@ -32,6 +32,16 @@ function serverSideState(clientPort: number): string | null {
     if (f.length > 3 && f[1].endsWith(":" + hex(port)) && f[2].endsWith(":" + hex(clientPort))) return f[3];
   }
   return null;
+}
+
+/** Every row of the kernel tables that belongs to this connection, raw, for a failure message. */
+function rawRows(clientPort: number): string {
+  const hex = (n: number) => n.toString(16).toUpperCase().padStart(4, "0");
+  const out: string[] = [];
+  for (const f of ["/proc/net/tcp", "/proc/net/tcp6"]) {
+    try { for (const line of readFileSync(f, "utf8").split("\n").slice(1)) { const x = line.trim().split(/\s+/); if (x.length > 3 && (x[1].endsWith(":" + hex(clientPort)) || x[2].endsWith(":" + hex(clientPort)))) out.push(`${f.slice(-4)} ${x[1]}>${x[2]} st=${x[3]} q=${x[4]}`); } } catch { /* table missing */ }
+  }
+  return out.join(" ; ") || "no rows";
 }
 
 test("a paused client that never reads again has its socket ended by the server within the hold time plus 6 s (far below the 30 s runtime limit)", async () => {
@@ -51,7 +61,7 @@ test("a paused client that never reads again has its socket ended by the server 
     await r.body?.cancel();
   }
   const t0 = Date.now();
-  await until(async () => serverSideState(s.localPort!) !== "01", 12000); // the server's side leaves ESTABLISHED (it shut the socket down)
+  await until(async () => serverSideState(s.localPort!) !== "01", 12000).catch((e) => { throw new Error(`${e.message}; kernel rows: ${rawRows(s.localPort!)}`); }); // the server's side leaves ESTABLISHED (it shut the socket down)
   expect(Date.now() - t0).toBeLessThan(8000);
   expect(clientSawEnd).toBe(false); // the client never read: the end is the server's own act
 }, 60000);
