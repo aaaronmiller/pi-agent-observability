@@ -63,6 +63,33 @@ export function readOwnerFile(path: string, maxBytes = 64 * 1024 * 1024): string
   return readAll(fd, maxBytes);
 }
 
+/** An owner-only regular file opened for reading: its descriptor, size and identity (inode); null when it does not exist. The caller closes the descriptor. */
+export function openOwnerRead(path: string): { fd: number; size: number; ino: number } | null {
+  const fd = openRegularForRead(path, "state file");
+  if (fd === null) return null;
+  const st = fstatSync(fd);
+  if ((st.mode & 0o077) !== 0) { closeSync(fd); throw new Error("state file is not owner-only"); }
+  return { fd, size: st.size, ino: st.ino };
+}
+
+/** Reads up to `length` bytes at `position` from an open descriptor; fewer only at the end of the file. */
+export function readAt(fd: number, position: number, length: number): Buffer {
+  const buf = Buffer.alloc(length);
+  let off = 0;
+  while (off < length) { const n = readSync(fd, buf, off, length - off, position + off); if (n <= 0) break; off += n; }
+  return buf.subarray(0, off);
+}
+
+/** Overwrites the start of an owner-only file in place (created at mode 0600 when missing) with one write; no link is followed. For a tiny record whose damage is detected by its reader. */
+export function writeOwnerInPlace(path: string, data: string): void {
+  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | NOFOLLOW, 0o600);
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || (st.mode & 0o077) !== 0) throw new Error("state file is not an owner-only regular file");
+    writeSync(fd, data, 0);
+  } finally { closeSync(fd); }
+}
+
 /** Read any regular file with no link followed (for a file another tool wrote). Returns null when it does not exist. */
 export function readFileNoFollow(path: string, maxBytes = 1024 * 1024): string | null {
   const fd = openRegularForRead(path, "file");
@@ -73,7 +100,7 @@ export function readFileNoFollow(path: string, maxBytes = 1024 * 1024): string |
  * Write to a new, exclusively created, randomly named file at mode 0600 (no link followed) then rename over the
  * target. Refuses when the target is a link or not a regular file. A planted link at any guessable name is never touched.
  */
-export function atomicWriteOwnerOnly(path: string, data: string): void {
+export function atomicWriteOwnerOnly(path: string, data: string | Uint8Array): void {
   try {
     const st = lstatSync(path);
     if (st.isSymbolicLink()) throw new Error("state file is a link");
@@ -91,11 +118,11 @@ export function atomicWriteOwnerOnly(path: string, data: string): void {
 }
 
 /** Opens an append-only, owner-only, no-follow file; returns the descriptor after checking it is a regular owner-only file. */
-export function openOwnerAppend(path: string): { fd: number; size: number } {
+export function openOwnerAppend(path: string): { fd: number; size: number; ino: number } {
   const fd = openSync(path, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | NOFOLLOW, 0o600);
   const st = fstatSync(fd);
   if (!st.isFile() || (st.mode & 0o077) !== 0) { closeSync(fd); throw new Error("state file is not an owner-only regular file"); }
-  return { fd, size: st.size };
+  return { fd, size: st.size, ino: st.ino };
 }
 
 /** Like ensureOwnerDir, but a folder this user owns that is open to others is closed to them first. A link or a foreign folder is still refused. */
