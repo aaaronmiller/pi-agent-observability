@@ -36,7 +36,18 @@ export function machineId(opts: { dir?: string; setting?: string | null } = {}):
   });
 }
 
-/** The identity for an event; when the state cannot be read the value is the plain word `unavailable`. */
+const remembered = new Map<string, string>();
+
+/**
+ * The identity for an event; when the state cannot be read the value is the plain word `unavailable`. An identity that was read is
+ * kept in memory for the state folder and setting it came from, so an emit does not lock and read the file each time; the word
+ * `unavailable` is never kept, so the next call tries the file again.
+ */
 export function machineIdOrUnavailable(): string {
-  try { return machineId({ setting: process.env.OBS_MACHINE_ID || null }); } catch { return "unavailable"; }
+  const setting = process.env.OBS_MACHINE_ID || null;
+  let key: string;
+  try { key = `${stateDir()}\u0000${setting ?? ""}`; } catch { return "unavailable"; }
+  const have = remembered.get(key);
+  if (have !== undefined) return have;
+  try { const id = machineId({ setting }); remembered.set(key, id); return id; } catch { return "unavailable"; }
 }

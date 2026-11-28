@@ -56,9 +56,9 @@ test("the sequence source recovers after a transient failure instead of falling 
   const real = new ProducerState(d);
   let fail = 0;
   const flaky = Object.assign(Object.create(real), {
-    next: (id: string) => { if (fail > 0) { fail--; throw new Error("state lock busy"); } return real.next(id); },
+    reserve: (id: string, n: number) => { if (fail > 0) { fail--; throw new Error("state lock busy"); } return real.reserve(id, n); },
   }) as ProducerState;
-  const s = new SeqSource("pi-extension", flaky);
+  const s = new SeqSource("pi-extension", flaky, 1); // a block of one: every number asks the saved state
   const first = s.next();
   expect(first).toBeLessThan(1000);
   fail = 1;

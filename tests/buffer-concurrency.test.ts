@@ -23,9 +23,16 @@ describe("many real processes share one buffer and one producer state", () => {
       const procs = [...Array.from({ length: 12 }, () => run("emit", "10")), run("flush", "2500"), run("flush", "2500")];
       for (const p of procs) await p.exited;
       await run("flush", "1500").exited;
-      const seqs = got.map((e) => e.seq);
-      const unique = [...new Set(seqs)].sort((a, b) => a - b);
-      expect(unique).toEqual(Array.from({ length: 120 }, (_, i) => i));
+      // Sequence numbers are reserved in blocks (review 3, finding 6), so the numbers of all processes together have holes where a block
+      // was not used up. What the store checks is one producer and epoch (one process): its numbers must follow each other with no
+      // gap, no number may be handed out twice, and every emitted event must arrive once.
+      const keys = got.map((e) => `${e.producer_epoch}:${e.seq}`);
+      expect(new Set(keys).size).toBe(120);
+      expect(new Set(got.map((e) => e.seq)).size).toBe(120); // no number handed out twice, whichever epoch
+      const byEpoch = new Map<number, number[]>();
+      for (const k of new Set(keys)) { const [ep, sq] = k.split(":").map(Number); byEpoch.set(ep, [...(byEpoch.get(ep) ?? []), sq]); } // two flushing processes may send one batch twice; the store drops a repeat
+      expect(byEpoch.size).toBe(12);
+      for (const seqs of byEpoch.values()) { const s = [...seqs].sort((a, b) => a - b); expect(s.length).toBe(10); expect(s[9] - s[0]).toBe(9); }
     } finally { srv.stop(true); }
   }, 60000);
 });

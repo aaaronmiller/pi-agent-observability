@@ -51,7 +51,17 @@ export class ProducerState {
 
   /** Reserve the next sequence number. It is on disk before this returns. */
   next(id: string): number {
-    return this.update(id, (r) => r.next_seq++);
+    return this.reserve(id, 1);
+  }
+
+  /**
+   * Reserve `count` sequence numbers at once and return the first. The saved counter is past the whole block before this
+   * returns, so no number of it is ever handed out again, by this process or another; a process that ends with part of its block
+   * unused leaves those numbers unused (a later start continues after the block).
+   */
+  reserve(id: string, count: number): number {
+    if (!Number.isSafeInteger(count) || count < 1) throw new Error("a block holds at least one number");
+    return this.update(id, (r) => { const first = r.next_seq; r.next_seq += count; return first; });
   }
 
   /** The number the next call to next() would return; reads only. */
@@ -82,19 +92,27 @@ export function producerName(label: string): string {
  * and `degraded` says so; such numbers cannot be checked for gaps. Every call tries the state again, and once it
  * answers the epoch rises and real numbers resume.
  */
+export const SEQ_BLOCK = 64;
+
 export class SeqSource {
   epoch: number;
   degraded = false;
   private fallback = Date.now() * 1000;
-  constructor(readonly producerId: string, private readonly state: ProducerState = defaultProducerState()) {
+  // The numbers of the block this start holds: `at` is the next to hand out, `end` the first past the block. Taking one reads no file.
+  private at = 0;
+  private end = 0;
+  constructor(readonly producerId: string, private readonly state: ProducerState = defaultProducerState(), private readonly block: number = SEQ_BLOCK) {
     let e = 0;
     try { e = state.start(producerId); } catch { this.degraded = true; }
     this.epoch = e;
   }
   next(): number {
     try {
-      if (this.degraded) { this.epoch = this.state.start(this.producerId); this.degraded = false; } // the state is back: a new epoch, so clock numbers and real ones never share one
-      return this.state.next(this.producerId);
+      if (this.at < this.end) return this.at++;
+      if (this.degraded) { this.epoch = this.state.start(this.producerId); this.degraded = false; this.at = this.end = 0; } // the state is back: a new epoch, so clock numbers and real ones never share one
+      const first = this.state.reserve(this.producerId, this.block);
+      this.at = first + 1; this.end = first + this.block;
+      return first;
     } catch { this.degraded = true; }
     return this.fallback++;
   }
