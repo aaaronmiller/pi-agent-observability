@@ -19,6 +19,9 @@ export type BufferOptions = {
   now?: () => string;
 };
 
+/** How much of the limit a compaction leaves in the file. */
+const COMPACT_TO = 0.75;
+
 const key = (e: any) => `${e.producer_id}\u0000${e.producer_epoch}\u0000${e.seq}`;
 
 export class CaptureBuffer {
@@ -64,13 +67,16 @@ export class CaptureBuffer {
   private compactLocked(): void {
     {
       const lines = this.lines();
+      // Compacting down to the limit itself would put the next emit over it again, and every emit would rewrite the whole file. Dropping to
+      // three quarters of the limit makes the rewrite happen once per quarter of the limit's worth of emits.
+      const target = Math.floor(this.o.limitBytes * COMPACT_TO);
       let total = lines.reduce((n, l) => n + l.length + 1, 0);
       const keep: string[] = [];
       const dropped = new Map<string, number[]>();
       lines.forEach((l, i) => {
         let ev: any; try { ev = JSON.parse(l); } catch { return; }
         const last = i === lines.length - 1;
-        if (total > this.o.limitBytes && !last && ev.name !== "capture.loss") {
+        if (total > target && !last && ev.name !== "capture.loss") {
           total -= l.length + 1;
           const k = String(ev.session_id ?? "");
           dropped.set(k, [...(dropped.get(k) ?? []), ev.seq]);
