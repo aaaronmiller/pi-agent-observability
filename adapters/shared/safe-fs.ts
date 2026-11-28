@@ -29,11 +29,14 @@ export function ensureOwnerDir(dir: string): void {
 }
 
 const NOFOLLOW = constants.O_NOFOLLOW;
+// A FIFO opened for reading without O_NONBLOCK waits for a writer for ever. Every open of a path someone else could have
+// replaced is non-blocking, and the descriptor is checked to be a regular file straight after (a FIFO is refused, never read).
+const NONBLOCK = constants.O_NONBLOCK;
 
 /** Opens a file for reading with no link followed; null when it does not exist; throws on a link or a file that is not a regular one. */
 function openRegularForRead(path: string, what: string): number | null {
   let fd: number;
-  try { fd = openSync(path, constants.O_RDONLY | NOFOLLOW); } catch (e) {
+  try { fd = openSync(path, constants.O_RDONLY | NOFOLLOW | NONBLOCK); } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === "ENOENT") return null;
     if (code === "ELOOP" || code === "EMLINK") throw new Error(`${what} is a link`);
@@ -59,7 +62,9 @@ function readAll(fd: number, maxBytes: number): string {
 export function readOwnerFile(path: string, maxBytes = 64 * 1024 * 1024): string | null {
   const fd = openRegularForRead(path, "state file");
   if (fd === null) return null;
-  if ((fstatSync(fd).mode & 0o077) !== 0) { closeSync(fd); throw new Error("state file is not owner-only"); }
+  const st = fstatSync(fd);
+  if ((st.mode & 0o077) !== 0) { closeSync(fd); throw new Error("state file is not owner-only"); }
+  if (st.nlink > 1) { closeSync(fd); throw new Error("state file has another hard link"); }
   return readAll(fd, maxBytes);
 }
 
@@ -69,6 +74,7 @@ export function openOwnerRead(path: string): { fd: number; size: number; ino: nu
   if (fd === null) return null;
   const st = fstatSync(fd);
   if ((st.mode & 0o077) !== 0) { closeSync(fd); throw new Error("state file is not owner-only"); }
+  if (st.nlink > 1) { closeSync(fd); throw new Error("state file has another hard link"); }
   return { fd, size: st.size, ino: st.ino };
 }
 
@@ -82,10 +88,10 @@ export function readAt(fd: number, position: number, length: number): Buffer {
 
 /** Overwrites the start of an owner-only file in place (created at mode 0600 when missing) with one write; no link is followed. For a tiny record whose damage is detected by its reader. */
 export function writeOwnerInPlace(path: string, data: string): void {
-  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | NOFOLLOW, 0o600);
+  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | NOFOLLOW | NONBLOCK, 0o600);
   try {
     const st = fstatSync(fd);
-    if (!st.isFile() || (st.mode & 0o077) !== 0) throw new Error("state file is not an owner-only regular file");
+    if (!st.isFile() || (st.mode & 0o077) !== 0 || st.nlink > 1) throw new Error("state file is not an owner-only regular file");
     writeSync(fd, data, 0);
   } finally { closeSync(fd); }
 }
@@ -119,9 +125,10 @@ export function atomicWriteOwnerOnly(path: string, data: string | Uint8Array): v
 
 /** Opens an append-only, owner-only, no-follow file; returns the descriptor after checking it is a regular owner-only file. */
 export function openOwnerAppend(path: string): { fd: number; size: number; ino: number } {
-  const fd = openSync(path, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | NOFOLLOW, 0o600);
+  const fd = openSync(path, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | NOFOLLOW | NONBLOCK, 0o600);
   const st = fstatSync(fd);
   if (!st.isFile() || (st.mode & 0o077) !== 0) { closeSync(fd); throw new Error("state file is not an owner-only regular file"); }
+  if (st.nlink > 1) { closeSync(fd); throw new Error("state file has another hard link"); }
   return { fd, size: st.size, ino: st.ino };
 }
 
