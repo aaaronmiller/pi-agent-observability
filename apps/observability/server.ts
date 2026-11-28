@@ -27,6 +27,7 @@ import { WatchdogRunner } from "./watchdog/runner.js";
 import { allRules } from "./watchdog/rules.js";
 import { deliverAlerts } from "./watchdog/deliver.js";
 import { MAX_BATCH } from "../../shared/envelope.js";
+import { IdleTracker, DEFAULT_STREAM_IDLE_MS } from "./stream-idle.js";
 import { createGate, isHealthCheck, LimitError, limitResponse, limitsFromEnv, malformedRequest, readBodyLimited } from "./limits.js";
 import { createHash } from "node:crypto";
 
@@ -83,6 +84,8 @@ console.log(`  DB:    ${shownPath(DB_PATH)}\n`);
 
 interface SSESubscriber {
   id: number;
+  /** Notices a reader that has stopped taking what is queued for it. */
+  idle: IdleTracker;
   credential: string;
   release: (() => void) | null;
   /** Bytes handed to this stream in the current window, and when the window began. */
@@ -111,6 +114,8 @@ const MAX_STREAMS_PER_TOKEN = envInt(process.env.OBS_MAX_STREAMS_PER_TOKEN, 8);
 // (a reader that does not keep up, or a flood) gets a closing frame and is closed; nothing more is buffered for it.
 const STREAM_QUEUE_BYTES = envInt(process.env.OBS_STREAM_QUEUE_BYTES, 4 * 1024 * 1024);
 const STREAM_WINDOW_MS = envInt(process.env.OBS_STREAM_WINDOW_MS, 10_000);
+/** A reader that leaves frames waiting this long without ever taking them is closed, and its slot freed. */
+const STREAM_IDLE_MS = envInt(process.env.OBS_STREAM_IDLE_MS, DEFAULT_STREAM_IDLE_MS);
 
 /** Who a stream belongs to, for the per-credential cap: a digest of the bearer value or the session cookie, never the value. */
 function credentialKey(req: Request): string {
@@ -128,7 +133,7 @@ function addSubscriber(
   req?: Request,
 ): number {
   const id = nextSubId++;
-  subscribers.set(id, { id, controller, credential, release, windowBytes: 0, windowStart: Date.now(), closed: false, req, pool, tag, session_id });
+  subscribers.set(id, { id, controller, credential, release, windowBytes: 0, windowStart: Date.now(), closed: false, req, pool, tag, session_id, idle: new IdleTracker(STREAM_IDLE_MS) });
   return id;
 }
 
@@ -189,6 +194,7 @@ function broadcastEvent(event: ObsEvent) {
 setInterval(() => {
   const ping = ": ping\n\n";
   for (const sub of subscribers.values()) {
+    if (!sub.closed && sub.controller.desiredSize !== null && sub.idle.observe(STREAM_QUEUE_BYTES - sub.controller.desiredSize, Date.now())) { closeSubscriber(sub, "reader stopped reading"); continue; }
     pushSSE(sub, ping);
   }
 }, envInt(process.env.OBS_STREAM_HEARTBEAT_MS, 15_000));
@@ -620,7 +626,7 @@ httpServer = Bun.serve({
   fetch: async (req, server) => {
     if (malformedRequest(req)) return jsonResponse({ error: "bad request" }, 400);
     // The liveness check costs almost nothing and must answer while slow bodies hold every slot.
-    const release = isHealthCheck(req) ? () => {} : gate.enter(server.requestIP(req)?.address ?? "unknown");
+    const release = isHealthCheck(req) ? () => {} : gate.enter(server.requestIP(req)?.address ?? "unknown", access.check(req).ok);
     if (!release) return limitResponse(503);
     let r: Response;
     try { r = await handle(req, server.requestIP(req)?.address ?? "unknown"); } catch (err) { r = err instanceof LimitError ? limitResponse(err.status) : jsonResponse({ error: "internal error" }, 500); } finally { release(); }

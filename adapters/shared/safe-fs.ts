@@ -2,7 +2,7 @@
  * Owner-only local state helpers: folders at mode 0700, files at mode 0600, atomic replacement,
  * and a refusal to follow a link anywhere on the way. Used by every module that keeps local state.
  */
-import { closeSync, constants, chmodSync, fstatSync, ftruncateSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmdirSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, constants, readdirSync, chmodSync, fstatSync, ftruncateSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmdirSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 
@@ -143,6 +143,28 @@ export function removeOwnerFile(path: string): boolean {
 export function readFileNoFollow(path: string, maxBytes = 1024 * 1024): string | null {
   const fd = openRegularForRead(path, "file");
   return fd === null ? null : readAll(fd, maxBytes);
+}
+
+/**
+ * Removes the leftover temporary files of a crashed write: regular files in `dir` named `<prefix>...<anything>.tmp` that have not been
+ * touched for `olderThanMs` (a write in progress touches its file all the time). A link or a folder is never followed or removed.
+ * Returns how many were removed.
+ */
+export function removeStaleTemps(dir: string, prefix: string, olderThanMs: number, now = Date.now()): number {
+  let removed = 0;
+  let names: string[];
+  try { names = readdirSync(dir); } catch { return 0; }
+  for (const n of names) {
+    if (!n.startsWith(prefix) || !n.endsWith(".tmp")) continue;
+    const p = join(dir, n);
+    try {
+      const st = lstatSync(p);
+      if (!st.isFile() || now - st.mtimeMs < olderThanMs) continue;
+      unlinkSync(p);
+      removed++;
+    } catch { /* gone already, or not ours to remove */ }
+  }
+  return removed;
 }
 
 /** Sets a damaged owner file aside under a new name (kept for inspection) so a fresh one can take its place; a link is renamed, never followed. */

@@ -23,8 +23,8 @@
  * (another inode after a rewrite, a torn or damaged record, an offset past the end or not at a line start) counts as zero.
  */
 import { closeSync, readSync, statSync, writeSync } from "node:fs";
-import { join } from "node:path";
-import { atomicWriteOwnerOnly, ensureOwnerDir, openOwnerAppend, openOwnerRead, ownerFileSize, promoteOwnerFile, readAt, readOwnerFile, removeOwnerFile, withLock, writeOwnerInPlace, writeOwnerRecord } from "./safe-fs.ts";
+import { basename, join } from "node:path";
+import { atomicWriteOwnerOnly, ensureOwnerDir, openOwnerAppend, openOwnerRead, ownerFileSize, promoteOwnerFile, readAt, readOwnerFile, removeOwnerFile, removeStaleTemps, withLock, writeOwnerInPlace, writeOwnerRecord } from "./safe-fs.ts";
 
 export type CaptureLoss = {
   machine_id: string; session_id: string; from_seq: number; to_seq: number; count_dropped: number; recorded_at: string;
@@ -43,6 +43,7 @@ const key = (e: any) => `${e.producer_id}\u0000${e.producer_epoch}\u0000${e.seq}
 
 const CHUNK = 256 * 1024;
 /** A consumed prefix is cut away once it is at least this large and at least as large as what remains, so the copy is paid for by the bytes it frees. */
+const STALE_TEMP_MS = 5 * 60 * 1000;
 const TRIM_MIN = 4 * 1024 * 1024;
 /** What one maintenance step reads, parses or copies at most (a record longer than this is read whole, up to MAX_LINE). */
 const STEP_BYTES = 256 * 1024;
@@ -76,6 +77,7 @@ export class CaptureBuffer {
   private readonly copyPath: string;
   private readonly copyRecPath: string;
   private counted: Counted | null = null;
+  private swept = false;
   constructor(private readonly dir: string, producer: string, private readonly o: BufferOptions) {
     ensureOwnerDir(dir);
     this.path = join(dir, `${producer.replace(/[^A-Za-z0-9._-]/g, "_")}.ndjson`);
@@ -329,6 +331,8 @@ export class CaptureBuffer {
    * again at the next drain). Returns how many steps ran.
    */
   maintain(budgetMs = 10): number {
+    // Once per process, at the first upkeep: temporary files a crashed write left behind (one was 37 MB) are removed when they are over five minutes old.
+    if (!this.swept) { this.swept = true; try { removeStaleTemps(this.dir, `${basename(this.path)}.`, STALE_TEMP_MS); } catch { /* tidying never blocks upkeep */ } }
     const t0 = performance.now();
     let steps = 0;
     for (;;) {

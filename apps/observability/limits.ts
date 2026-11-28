@@ -9,7 +9,7 @@ export class LimitError extends Error {
   constructor(readonly status: 408 | 413 | 415 | 503) { super(FIXED_MESSAGE[status]); }
 }
 
-export type Limits = { maxBytes: number; bodyDeadlineMs: number; bodyIdleMs: number; maxInFlight: number; maxInFlightPerClient: number };
+export type Limits = { maxBytes: number; bodyDeadlineMs: number; bodyIdleMs: number; maxInFlight: number; maxInFlightPerClient: number; maxInFlightAuthenticated?: number };
 
 export function limitsFromEnv(env: Record<string, string | undefined>, maxBytes: number): Limits {
   const n = (v: string | undefined, d: number) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : d; };
@@ -19,6 +19,7 @@ export function limitsFromEnv(env: Record<string, string | undefined>, maxBytes:
     bodyIdleMs: n(env.OBS_BODY_IDLE_MS, 5_000),
     maxInFlight: n(env.OBS_MAX_IN_FLIGHT, 64),
     maxInFlightPerClient: n(env.OBS_MAX_IN_FLIGHT_PER_CLIENT, 16),
+    maxInFlightAuthenticated: n(env.OBS_MAX_IN_FLIGHT_AUTHENTICATED, 48),
   };
 }
 
@@ -59,21 +60,30 @@ export async function readBodyLimited(req: Request, limits: Pick<Limits, "maxByt
   return out;
 }
 
-/** Caps on requests being served at once, in total and for one client address. enter returns a release function, or null when over a cap. */
-export function createGate(limits: Pick<Limits, "maxInFlight" | "maxInFlightPerClient">) {
+/**
+ * Caps on requests being served at once: in total, for one client address, and (review 4, finding 9) a separate cap for requests that
+ * carry a valid credential. On the loopback every local adapter shares one address, so a cap of 16 per address was a cap on all of them
+ * together, and sixteen requests that carry no credential could shut the adapters out. Now an unauthenticated request counts against the
+ * address cap (16) and an authenticated one against its own larger cap (48 by default), while the total (64) still bounds both: the
+ * authenticated cap and the address cap fit inside it, so neither kind can use the other's room. enter returns a release function, or null when over a cap.
+ */
+export function createGate(limits: Pick<Limits, "maxInFlight" | "maxInFlightPerClient"> & { maxInFlightAuthenticated?: number }) {
   let total = 0;
   const perClient = new Map<string, number>();
+  const authCap = limits.maxInFlightAuthenticated ?? limits.maxInFlightPerClient;
   return {
-    enter(client: string): (() => void) | null {
-      const c = perClient.get(client) ?? 0;
-      if (total >= limits.maxInFlight || c >= limits.maxInFlightPerClient) return null;
-      total++; perClient.set(client, c + 1);
+    enter(client: string, authenticated = false): (() => void) | null {
+      const key = authenticated ? `a:${client}` : client;
+      const cap = authenticated ? authCap : limits.maxInFlightPerClient;
+      const c = perClient.get(key) ?? 0;
+      if (total >= limits.maxInFlight || c >= cap) return null;
+      total++; perClient.set(key, c + 1);
       let released = false;
       return () => {
         if (released) return;
         released = true; total--;
-        const left = (perClient.get(client) ?? 1) - 1;
-        if (left <= 0) perClient.delete(client); else perClient.set(client, left);
+        const left = (perClient.get(key) ?? 1) - 1;
+        if (left <= 0) perClient.delete(key); else perClient.set(key, left);
       };
     },
   };

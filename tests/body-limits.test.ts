@@ -15,7 +15,7 @@ let bases: Record<string, string>;
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "obs-limits-"));
   const port = freePort();
-  const env = testEnv(dir, { OBS_PORT: String(port), OBS_HOST: "127.0.0.1", OBS_AUTH_TOKEN: TOKEN, OBS_BODY_DEADLINE_MS: "600", OBS_MAX_IN_FLIGHT_PER_CLIENT: "3", OBS_MAX_IN_FLIGHT: "50" });
+  const env = testEnv(dir, { OBS_PORT: String(port), OBS_HOST: "127.0.0.1", OBS_AUTH_TOKEN: TOKEN, OBS_BODY_DEADLINE_MS: "600", OBS_MAX_IN_FLIGHT_PER_CLIENT: "3", OBS_MAX_IN_FLIGHT_AUTHENTICATED: "3", OBS_MAX_IN_FLIGHT: "50" });
   proc = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "apps/observability/server.ts")], { stdout: "ignore", stderr: "ignore", env });
   const events = `http://127.0.0.1:${port}`;
   await until(async () => (await fetch(`${events}/health`)).ok);
