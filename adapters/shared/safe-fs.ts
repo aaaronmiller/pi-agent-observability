@@ -145,6 +145,30 @@ export function readFileNoFollow(path: string, maxBytes = 1024 * 1024): string |
   return fd === null ? null : readAll(fd, maxBytes);
 }
 
+/** Sets a damaged owner file aside under a new name (kept for inspection) so a fresh one can take its place; a link is renamed, never followed. */
+export function setAsideOwnerFile(path: string, suffix: string): void {
+  renameSync(path, `${path}.${suffix}`);
+}
+
+/**
+ * The last `maxBytes` bytes of a file that is not ours to change (a harness transcript), read without ever blocking the caller:
+ * opened with no link followed and non-blocking (a named pipe is refused, not waited on), checked to be a regular file on the open
+ * descriptor, and read for at most `maxBytes`, whatever its size. `whole` says the window began at the start of the file. Null when it
+ * does not exist; throws on a link or anything that is not a regular file.
+ */
+export function readTailNoFollow(path: string, maxBytes: number): { text: string; whole: boolean } | null {
+  const fd = openRegularForRead(path, "transcript");
+  if (fd === null) return null;
+  try {
+    const size = fstatSync(fd).size;
+    const len = Math.min(size, maxBytes);
+    const buf = Buffer.alloc(len);
+    let off = 0;
+    while (off < len) { const n = readSync(fd, buf, off, len - off, size - len + off); if (n <= 0) break; off += n; }
+    return { text: buf.subarray(0, off).toString("utf8"), whole: len === size };
+  } finally { closeSync(fd); }
+}
+
 /**
  * Write to a new, exclusively created, randomly named file at mode 0600 (no link followed) then rename over the
  * target. Refuses when the target is a link or not a regular file. A planted link at any guessable name is never touched.

@@ -28,7 +28,8 @@
  * the exit status is 0.
  */
 
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { readTailNoFollow } from "./shared/safe-fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { sessionClassOf } from "./shared/envelope-form.ts";
@@ -80,15 +81,11 @@ export function findRollout(threadId: string, codexHome: string, now = new Date(
 
 /** Parsed records from the end of the rollout; `whole` says whether the file start was included. */
 export function readRolloutTail(path: string): { records: any[]; whole: boolean } {
-  let fd = -1;
   try {
-    fd = openSync(path, "r");
-    const size = fstatSync(fd).size;
-    const len = Math.min(size, ROLLOUT_TAIL_BYTES);
-    const buf = Buffer.alloc(len);
-    readSync(fd, buf, 0, len, size - len);
+    const tail = readTailNoFollow(path, ROLLOUT_TAIL_BYTES); // no link followed, never blocks on a pipe, regular files only, a bounded window
+    if (!tail) return { records: [], whole: false };
     const records: any[] = [];
-    for (const line of buf.toString("utf-8").split("\n")) {
+    for (const line of tail.text.split("\n")) {
       if (!line.trim()) continue;
       try {
         records.push(JSON.parse(line));
@@ -96,11 +93,9 @@ export function readRolloutTail(path: string): { records: any[]; whole: boolean 
         // the first line of a partial window is cut in half
       }
     }
-    return { records, whole: len === size };
+    return { records, whole: tail.whole };
   } catch {
     return { records: [], whole: false };
-  } finally {
-    if (fd >= 0) closeSync(fd);
   }
 }
 

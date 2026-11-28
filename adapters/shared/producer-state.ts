@@ -10,9 +10,8 @@
  * replaced, never a reason to stop capturing.
  */
 import { randomInt } from "node:crypto";
-import { renameSync } from "node:fs";
 import { join } from "node:path";
-import { atomicWriteOwnerOnly, ensureOwnerDir, readOwnerFile, withLock } from "./safe-fs";
+import { atomicWriteOwnerOnly, ensureOwnerDir, readOwnerFile, setAsideOwnerFile, withLock } from "./safe-fs";
 
 type Row = { producer_epoch: number; next_seq: number };
 type Doc = { producers: Record<string, Row> };
@@ -41,7 +40,7 @@ export class ProducerState {
 
   /** A damaged file is set aside (kept for inspection) and capture starts from an empty one: epochs are nonces, so no number can be reused. */
   private repair(): Doc {
-    try { renameSync(this.file, `${this.file}.damaged-${Date.now()}`); } catch { /* it is replaced by the next write anyway */ }
+    try { setAsideOwnerFile(this.file, `damaged-${Date.now()}`); } catch { /* it is replaced by the next write anyway */ }
     return { producers: {} };
   }
 

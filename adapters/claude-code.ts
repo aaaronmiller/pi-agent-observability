@@ -24,7 +24,7 @@
  * The script never blocks Claude Code: every failure is logged to stderr and the exit status is 0.
  */
 
-import { openSync, readSync, fstatSync, closeSync } from "node:fs";
+import { readTailNoFollow } from "./shared/safe-fs";
 import { ObsClient, type SessionInfo } from "./shared/obs-client.ts";
 import { sessionClassOf } from "./shared/envelope-form.ts";
 
@@ -177,14 +177,10 @@ function startReason(source: string | undefined): string {
 /** The last assistant entry in the transcript gives the served model and that turn's token usage. */
 function readTranscriptTail(path: string | undefined): TranscriptTail {
   if (!path) return {};
-  let fd = -1;
   try {
-    fd = openSync(path, "r");
-    const size = fstatSync(fd).size;
-    const len = Math.min(size, TRANSCRIPT_TAIL_BYTES);
-    const buf = Buffer.alloc(len);
-    readSync(fd, buf, 0, len, size - len);
-    const lines = buf.toString("utf-8").split("\n");
+    const tail = readTailNoFollow(path, TRANSCRIPT_TAIL_BYTES); // no link followed, never blocks on a pipe, regular files only, a bounded window
+    if (!tail) return {};
+    const lines = tail.text.split("\n");
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i];
       if (!line.includes('"assistant"')) continue;
@@ -208,8 +204,6 @@ function readTranscriptTail(path: string | undefined): TranscriptTail {
     }
   } catch {
     // no transcript yet, or unreadable: report what the payload alone says
-  } finally {
-    if (fd >= 0) closeSync(fd);
   }
   return {};
 }
