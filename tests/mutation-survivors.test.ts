@@ -26,7 +26,7 @@ let views: { stop(f?: boolean): void; port: number }, viewsBase: string;
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "obs-mut-")); roots.push(dir);
   const port = freePort();
-  proc = Bun.spawn(["bun", "run", join(ROOT, "apps/observability/server.ts")], { cwd: ROOT, stdout: "ignore", stderr: "ignore", env: testEnv(dir, { OBS_PORT: String(port), OBS_HOST: "127.0.0.1", OBS_AUTH_TOKEN: TOKEN }) });
+  proc = Bun.spawn(["bun", "run", join(ROOT, "apps/observability/server.ts")], { cwd: ROOT, stdout: "ignore", stderr: "ignore", env: testEnv(dir, { OBS_PORT: String(port), OBS_HOST: "127.0.0.1", OBS_AUTH_TOKEN: TOKEN, OBS_MAX_BODY_BYTES: "50000" }) });
   eventsBase = `http://127.0.0.1:${port}`;
   await until(async () => (await fetch(`${eventsBase}/health`)).ok);
   upstream = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => { hits.push({ method: req.method, path: new URL(req.url).pathname }); return new Response("{}", { status: 200 }); } }) as any;
@@ -45,7 +45,7 @@ function raw(base: string, method: string, path: string, headers: Record<string,
     s.on("close", done); s.on("error", () => done());
     const h: Record<string, string> = { Host: u.host, Connection: "close", ...headers };
     if (chunked) h["Transfer-Encoding"] = "chunked"; else h["Content-Length"] = String(Buffer.byteLength(body));
-    const payload = chunked ? body.match(/.{1,200}/gs)!.map((c) => `${c.length.toString(16)}\r\n${c}\r\n`).join("") + "0\r\n\r\n" : body;
+    const payload = chunked ? body.match(/.{1,4000}/gs)!.map((c) => `${c.length.toString(16)}\r\n${c}\r\n`).join("") + "0\r\n\r\n" : body;
     s.write(`${method} ${path} HTTP/1.1\r\n${Object.entries(h).map(([k, v]) => `${k}: ${v}`).join("\r\n")}\r\n\r\n${payload}`);
   });
 }
@@ -117,7 +117,7 @@ test("a chunked body over the limit, with no declared length, is refused with 41
   const big = "x".repeat(6000);
   const v = await raw(viewsBase, "POST", "/events", { "Content-Type": "application/json" }, big, true);
   expect(v.status).toBe(413);
-  const e = await raw(eventsBase, "POST", "/events", { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, JSON.stringify([{ filler: "y".repeat(4_300_000) }]), true);
+  const e = await raw(eventsBase, "POST", "/events", { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, JSON.stringify([{ filler: "y".repeat(300_000) }]), true);
   expect(e.status).toBe(413);
 });
 
