@@ -40,7 +40,7 @@ function isSecretKey(k: string, x: unknown): boolean {
 // `name: value`, `name=value` and `"name": "value"` written inside text, for names that hold credentials.
 // `tokens` (a count) is not such a name; a number, a state word, null or a yes/no after it is not a secret.
 // A name and a value may be written inside a JSON string that is itself in JSON, so each quote can carry backslashes (\"name\": \"value\").
-const NAMED_SECRET = /((?:\\*["'])?\b[A-Za-z0-9_-]*?(?:pass(?:word|wd)?|pwd|secret|api[_-]?key|apikey|webhook[_-]?url|token(?!s)|credential|private[_-]?key)[A-Za-z0-9_-]*(?:\\*["'])?\s*[:=]\s*)(\\+"[^"\\]*\\+"|"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi;
+const NAMED_SECRET = /((?:\\*["'])?\b[A-Za-z0-9_-]*?(?:pass(?:word|wd)?|pwd|secret|api[_-]?key|apikey|webhook[_-]?url|token(?!s)|credential|private[_-]?key)[A-Za-z0-9_-]*(?:\\*["'])?\s*[:=]\s*)(\[redacted\]|\\+"[^"\\]*\\+"|"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi;
 const HOLDS_NO_SECRET = /^["']?(null|none|undefined|true|false|\d+(\.\d+)?|observed|estimated|stale|unavailable|conflicting|\[redacted\])["']?$/i;
 // A password inside an address: scheme://user:password@host
 const URL_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\/\s:@]*:)[^\/\s@]+(@)/gi;
