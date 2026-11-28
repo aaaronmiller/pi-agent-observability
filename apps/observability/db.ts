@@ -48,7 +48,6 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_events_session_seq ON events(session_id, seq);
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
 CREATE INDEX IF NOT EXISTS idx_events_pool ON events(pool);
-CREATE INDEX IF NOT EXISTS idx_events_pool_id ON events(pool, id);
 CREATE INDEX IF NOT EXISTS idx_events_session_id ON events(session_id, id);
 CREATE INDEX IF NOT EXISTS idx_events_type ON events(type);
 `;

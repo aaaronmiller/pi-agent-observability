@@ -41,3 +41,16 @@ test("stopping early leaves the query usable: the next reconnect sees every row 
   for (const r of replayRows(db, { last: 0, limit: 10, queueBytes: 20000 })) { void r; break; }
   expect([...replayRows(db, { last: 0, limit: 10, queueBytes: 20000 })].length).toBe(5);
 });
+
+import { replaySql } from "../apps/observability/stream-replay";
+
+test("finding 5: every filter shape of the replay query is answered from an index in id order, not by scanning the rest of the table", () => {
+  const db = createDb(":memory:");
+  const plan = (pool: boolean, session: boolean, tag: boolean) => (db.query("EXPLAIN QUERY PLAN " + replaySql(pool, session, tag)).all({ $last: 0, ...(pool ? { $pool: "p" } : {}), ...(session ? { $session: "s" } : {}), ...(tag ? { $tag: "t" } : {}), $limit: 10, $cap: 100 } as any) as any[]).map((r) => r.detail).join(" | ");
+  expect(plan(false, false, false)).toMatch(/SEARCH events USING INTEGER PRIMARY KEY/);
+  expect(plan(true, false, false)).toMatch(/USING (COVERING )?INDEX idx_events_pool/);
+  expect(plan(false, true, false)).toMatch(/USING (COVERING )?INDEX idx_events_session_id/);
+  expect(plan(true, true, false)).toMatch(/USING (COVERING )?INDEX idx_events_(pool|session_id)/);
+  expect(plan(false, false, true)).toMatch(/SEARCH events USING INTEGER PRIMARY KEY/); // a tag has no index: it walks ids in order and stops at the limit
+  for (const p of [plan(true, false, false), plan(false, true, false), plan(true, true, true)]) expect(p, "no sort step").not.toMatch(/TEMP B-TREE/);
+});
