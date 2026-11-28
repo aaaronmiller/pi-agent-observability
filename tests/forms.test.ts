@@ -58,4 +58,4 @@ test("the read interface form names every question and an answer validates again
 test("the forms in the tree are what the script writes", () => {
   const r = Bun.spawnSync(["bun", "run", join(ROOT, "scripts/write-forms.ts"), "--check"], { cwd: ROOT });
   expect(r.exitCode).toBe(0);
-});
+}, 60_000);

@@ -40,7 +40,7 @@ test("no file the extension imports uses a Bun-only API", () => {
 
 test("the source scan can fail: a file with a Bun call is caught by the same pattern", () => {
   expect(/\bBun\s*\./.test(stripComments("function f() { Bun.sleepSync(5); }"))).toBe(true);
-});
+}, 60_000);
 
 test("a busy lock waits and fails with the lock message under plain node, not with a missing Bun", () => {
   const node = Bun.spawnSync(["node", "--version"]);

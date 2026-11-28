@@ -9,7 +9,6 @@ const roots: string[] = [];
 afterAll(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }); });
 
 type Handler = (event: any, ctx: any) => Promise<void> | void;
-const median = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
 
 async function drive(emits: number, env: Record<string, string> = {}, seedBytes = 0) {
   const d = mkdtempSync(join(tmpdir(), "obs-emit-")); roots.push(d);
@@ -33,10 +32,15 @@ async function drive(emits: number, env: Record<string, string> = {}, seedBytes 
   for (const [k, v] of Object.entries(all)) { saved[k] = process.env[k]; process.env[k] = v; }
   const pi: any = { registerFlag: () => {}, getFlag: () => undefined, appendEntry: () => {}, on: (n: string, h: Handler) => handlers.set(n, h), version: "1.0.0" };
   const times: number[] = [];
+  let inodeBefore: Record<string, number> = {}, sizeBefore = 0;
   try {
     extension(pi);
     const ctx = { cwd: join(d, "work"), sessionManager: { getSessionId: () => "session-emit", getSessionFile: () => undefined }, model: { provider: "p", id: "m" }, ui: { notify: () => {} } };
     await handlers.get("session_start")?.({ reason: "startup" }, ctx);
+    const bufDir0 = join(d, "state", "capture-buffer");
+    const inodes = () => { const m: Record<string, number> = {}; try { for (const f of readdirSync(bufDir0)) m[f] = statSync(join(bufDir0, f)).ino; } catch { /* none */ } return m; };
+    const sizeNow = () => { let n = 0; try { for (const f of readdirSync(bufDir0)) n += statSync(join(bufDir0, f)).size; } catch { /* none */ } return n; };
+    inodeBefore = inodes(); sizeBefore = sizeNow();
     for (let i = 0; i < emits; i++) {
       const c0 = process.cpuUsage();
       await handlers.get("turn_start")?.({ turnIndex: i }, ctx);
@@ -46,7 +50,8 @@ async function drive(emits: number, env: Record<string, string> = {}, seedBytes 
     }
     const bufDir = join(d, "state", "capture-buffer");
     let bytes = 0; try { for (const f of readdirSync(bufDir)) bytes += statSync(join(bufDir, f)).size; } catch { /* none */ }
-    return { times, requests, aborted, bytes, wait: async (ms: number) => { await Bun.sleep(ms); return { requests, aborted }; } };
+    const inodeAfter = (() => { const m: Record<string, number> = {}; try { for (const f of readdirSync(bufDir)) m[f] = statSync(join(bufDir, f)).ino; } catch { /* none */ } return m; })();
+    return { times, inodeBefore, inodeAfter, sizeBefore, requests, aborted, bytes, wait: async (ms: number) => { await Bun.sleep(ms); return { requests, aborted }; } };
   } finally {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     // the server is stopped by the caller through wait(); left to the test process end otherwise
@@ -54,11 +59,14 @@ async function drive(emits: number, env: Record<string, string> = {}, seedBytes 
   }
 }
 
-test("an emit stays fast while the intake never answers, with a large buffer already waiting", async () => {
+test("an emit only appends while the intake never answers, with a large buffer already waiting", async () => {
   const r = await drive(150, { OBS_SEND_TIMEOUT_MS: "300" }, 1_300_000);
-  const typical = median(r.times.slice(10));
   expect(r.bytes).toBeGreaterThan(1_300_000);        // the buffer really was that large
-  expect(typical).toBeLessThan(25);                  // process CPU per emit in milliseconds (measured before the fix at this size: well above)
+  // No time bound (review 4, finding 10): an emit that reread or rewrote the waiting 1.3 MB would replace the file (new inode) or grow it
+  // by more than the lines appended; neither depends on how loaded the machine is. That no count runs on the emit path is tested in review4-emit-limit.
+  expect(Object.keys(r.inodeBefore).length).toBeGreaterThan(0);
+  for (const [f, ino] of Object.entries(r.inodeBefore)) expect(r.inodeAfter[f]).toBe(ino);
+  expect(r.bytes - r.sizeBefore).toBeLessThan(150 * 4096);
 }, 120_000);
 
 test("a send that never completes is aborted, and after repeated failures the circuit stops further tries for a while", async () => {

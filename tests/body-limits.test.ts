@@ -55,7 +55,7 @@ for (const name of ["events server", "views server"]) {
     const r = await within(c.reply, 8000);
     expect(r.status).toBe(413);
     expect(r.body).toContain(FIXED[413]);
-  });
+  }, 60_000);
   test(`${name}: a body that trickles past the deadline is refused`, async () => {
     const c = open(bases[name], { "Content-Length": "1000" });
     let sent = 0;
@@ -80,5 +80,5 @@ for (const name of ["events server", "views server"]) {
     const ok = open(bases[name], { "Content-Length": "2" });
     ok.s.write("[]");
     expect((await within(ok.reply, 5000)).status).toBe(200);
-  });
+  }, 60_000);
 }

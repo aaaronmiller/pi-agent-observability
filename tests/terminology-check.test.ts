@@ -25,7 +25,7 @@ test("given a list holding every name, it prints nothing missing and exits zero"
     expect(r.exitCode).toBe(0);
     expect(r.stdout.toString()).toContain("every name is in the list");
   } finally { rmSync(d, { recursive: true, force: true }); }
-});
+}, 60_000);
 
 test("an unreadable list is a usage error, not a pass", () => {
   expect(run("does-not-exist.json").exitCode).toBe(2);

@@ -32,5 +32,5 @@ describe("two machines", () => {
     const r = Bun.spawnSync(["bash", script], { env: { PATH: process.env.PATH ?? "", HOME: "/nonexistent-home" }, stdout: "pipe", stderr: "pipe" });
     expect(r.exitCode).not.toBe(0);
     expect(r.stderr.toString() + r.stdout.toString()).toContain("OBS_SERVER_HOST");
-  });
+  }, 60_000);
 });

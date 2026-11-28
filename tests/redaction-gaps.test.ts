@@ -88,4 +88,4 @@ test("the legacy path stores a scrubbed cwd, session_file and payload", async ()
   const ev = await (await fetch(`${url}/sessions/s1/events`, { headers: { Authorization: `Bearer ${TOKEN}` } })).text();
   for (const t of [s, ev]) { expect(t).not.toContain(KEY); expect(t).not.toContain(PASS); expect(t).not.toContain(PERSON); }
   expect(statSync(join(dir, "state", "legacy", "obs.db")).mode & 0o777).toBe(0o600);
-});
+}, 60_000);

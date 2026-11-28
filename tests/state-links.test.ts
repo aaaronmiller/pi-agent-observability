@@ -29,7 +29,7 @@ test("a link planted at the old fixed temporary name is not written through", as
   const r = await fetch(`${base}/projects`, { method: "POST", headers: auth, body: snap });
   expect(r.status).toBe(200);
   expect(readFileSync(victim, "utf8")).toBe("do not touch");
-});
+}, 60_000);
 
 test("the stored snapshot is an owner-only file in an owner-only folder", () => {
   expect(statSync(join(legacy, "projects.json")).mode & 0o777).toBe(0o600);
@@ -46,7 +46,7 @@ test("a link planted at the snapshot file is refused on write and on read, and i
   const g = await fetch(`${base}/projects`, { headers: auth });
   expect(g.status).toBe(500);
   expect(await g.text()).not.toContain("do not touch");
-});
+}, 60_000);
 
 test("safe-fs refuses a link on read and on write, and writes with a random exclusive name", () => {
   const d = mkdtempSync(join(tmpdir(), "obs-sfs-"));

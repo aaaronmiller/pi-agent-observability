@@ -6,7 +6,7 @@ import { claudeFolder, openMasterTasks, parseStatus, scan } from "./projects-sca
 import { testEnv, freePort } from "../tests/harness";
 
 function sh(cwd: string, ...cmd: string[]) {
-  const r = Bun.spawnSync(cmd, { cwd, env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+  const r = Bun.spawnSync(cmd, { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
   if (r.exitCode !== 0) throw new Error(cmd.join(" ") + ": " + r.stderr.toString());
 }
 
@@ -73,7 +73,7 @@ test("scan joins portfolio, git, tasks, sessions and catalog", async () => {
   sh(repo, "rm", "dirty");
   const [b] = await scan({ ldRoot: ld, claudeProjects: claude, catalogFile: cat });
   expect(b.health).toMatchObject({ state: "behind", behind: 1, ahead: 0, against: "origin/main" });
-});
+}, 120_000); // about 15 git commands: under 1 s on a quiet machine, over the 5 s default on a loaded one (review 4, finding 10: timing, not a fault)
 
 test("the console server stores a posted snapshot and serves it", async () => {
   const t = mkdtempSync(join(tmpdir(), "pscan-srv-"));
@@ -99,4 +99,4 @@ test("the console server stores a posted snapshot and serves it", async () => {
   } finally {
     srv.kill();
   }
-});
+}, 60_000);

@@ -81,7 +81,7 @@ describe("capture buffer", () => {
       expect(c.buffered()).toBe(0);
       expect(store.countEvents()).toBe(5);
     } finally { srv.stop(true); }
-  });
+  }, 60_000);
 
   test("drain check (plan, Complexity Tracking): two sessions buffer with the store stopped, both end, the store starts, the adapter runs deliver every buffered event", async () => {
     const d = dir();

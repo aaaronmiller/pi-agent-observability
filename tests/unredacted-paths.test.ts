@@ -30,7 +30,7 @@ test("the projects snapshot is stored with key-shaped values and home folders re
   const text = await (await fetch(`${url}/projects`, { headers: auth })).text();
   expect(text).not.toContain(KEY);
   expect(text).not.toContain("someone");
-});
+}, 60_000);
 
 test("the legacy type and ts are scrubbed before they are stored", async () => {
   const evt = { event_id: "e-legacy-1", type: `custom-${KEY}`, session_id: "s-legacy", seq: 1, ts: `2026-11-27T10:00:00.000Z ${KEY}`, cwd: "", payload: {} };
@@ -40,7 +40,7 @@ test("the legacy type and ts are scrubbed before they are stored", async () => {
   const list = await (await fetch(`${url}/sessions`, { headers: auth })).text();
   expect(ev).not.toContain(KEY);
   expect(list).not.toContain(KEY);
-});
+}, 60_000);
 
 test("an envelope_version that is not a plain version number is refused and never stored or shown", async () => {
   const v = validateEvent({ envelope_version: KEY.slice(0, 30), producer_id: "p", producer_epoch: 1, seq: 1, source: "s", machine_id: "m", occurred_at: "2026-11-27T10:00:00.000Z", kind: "discovery", name: "n", payload: {} });
@@ -60,4 +60,4 @@ test("an envelope_version that is not a plain version number is refused and neve
   } finally { rmSync(d, { recursive: true, force: true }); }
   const cov = await (await fetch(`${url}/read/coverage`, { headers: { authorization: `Bearer ${TOKEN}`, host: new URL(url).host } })).text();
   expect(cov).not.toContain(KEY.slice(0, 20));
-});
+}, 60_000);

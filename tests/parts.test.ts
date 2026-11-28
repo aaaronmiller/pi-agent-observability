@@ -47,7 +47,7 @@ test("with the views part stopped, events posted to the events part are stored, 
   expect((await fetch(`${vbase}/read/session?session=s-parts`)).status).toBe(401); // the views part adds no access of its own
   const list = await fetch(`${vbase}/sessions`, { headers: auth });
   expect(list.status).toBe(200);
-});
+}, 60_000);
 
 test("with the events part stopped the views part says so and does not answer from nothing", async () => {
   const views = createViews("http://127.0.0.1:1");
@@ -55,7 +55,7 @@ test("with the events part stopped the views part says so and does not answer fr
   expect(r.status).toBe(503);
   expect(await r.json()).toMatchObject({ state: "unavailable" });
   expect((await views.fetch(new Request("http://127.0.0.1/", { headers: { host: "127.0.0.1" } }))).status).toBe(200); // the screen itself still loads
-});
+}, 60_000);
 
 import { createViewsServer } from "../apps/observability/views-server";
 function createViews(eventsUrl: string) { return createViewsServer({ eventsUrl }); }

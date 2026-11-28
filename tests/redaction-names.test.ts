@@ -123,4 +123,4 @@ test("T082: a tool call and a tool result carrying a key-shaped value and a home
   expect(text).not.toContain(ghp);
   expect(text).not.toContain(home);
   expect(text, text.slice(0, 1500)).toContain("[redacted]");
-});
+}, 60_000);

@@ -18,7 +18,7 @@ test("at the limit, an emit takes constant time under node and the file settles 
   const r = Bun.spawnSync(["node", join(import.meta.dir, "fixtures", "buffer-at-limit.mjs"), join(ROOT, "extension", "node_modules", "jiti"), join(ROOT, "adapters", "shared", "buffer.ts"), d, String(limit), "60"], { env: testEnv(d), cwd: d, stdout: "pipe", stderr: "pipe", timeout: 100_000 });
   expect(r.stderr.toString()).toBe("");
   const out = JSON.parse(r.stdout.toString().trim());
-  expect(out.median).toBeLessThan(8);   // CPU milliseconds per emit; before the fix every emit past the limit reparsed and rewrote the whole file
-  expect(out.slow).toBe(0); // review 4, finding 1: an emit only appends, so none is slow; the upkeep is a separate bounded step
+  expect(out.rewrites).toBe(0); // review 4, finding 10: no time bound; an emit only appends, so the file is never replaced by an emit (before the fix every emit past the limit rewrote it)
+  expect(out.emits).toBe(60);
   expect(out.size).toBeLessThanOrEqual(limit);
 }, 120_000);

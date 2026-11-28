@@ -1,5 +1,5 @@
 // Runs under plain node (through jiti, the way pi loads an extension): fills a capture buffer to its limit, then measures
-// the CPU time of each further emit and the longest single stall. Prints one JSON line.
+// whether any further emit replaces the file (a new inode) and how large the file ends. Prints one JSON line.
 // Usage: node buffer-at-limit.mjs <jiti-folder> <buffer.ts> <folder> <limit-bytes> <emits>
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
@@ -15,14 +15,14 @@ const b = new CaptureBuffer(join(dir, "buf"), "p", { limitBytes: limit, machineI
 let seq = 0;
 const ev = () => ({ producer_id: "p", producer_epoch: 1, seq: seq++, session_id: "s", name: "heartbeat", payload: { pad: "x".repeat(200) } });
 while (true) { b.append(ev()); let size = 0; try { size = statSync(b.path).size; } catch { /* none */ } if (size > limit - 2000) break; }
-const times = [];
+let rewrites = 0, emitted = 0;
+const ino = () => { try { return statSync(b.path).ino; } catch { return 0; } };
 for (let i = 0; i < emits; i++) {
-  const c0 = process.cpuUsage();
+  const before = ino();
   b.append(ev());
-  const c = process.cpuUsage(c0);
-  times.push((c.user + c.system) / 1000);
+  emitted++;
+  if (ino() !== before) rewrites++;
   if (i % 10 === 9) b.maintain(5); // the drainer's bounded upkeep runs between emits, outside the emit
 }
 b.settle();
-const sorted = [...times].sort((a, b2) => a - b2);
-console.log(JSON.stringify({ median: sorted[Math.floor(sorted.length / 2)], max: sorted[sorted.length - 1], slow: times.filter((t) => t > 50).length, size: statSync(b.path).size }));
+console.log(JSON.stringify({ rewrites, emits: emitted, size: statSync(b.path).size }));

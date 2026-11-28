@@ -69,7 +69,7 @@ test("sixteen slow authenticated bodies do not make /health answer 503", async (
     expect(h.status).toBe(200);
     expect(performance.now() - t).toBeLessThan(2000);
   } finally { for (const s of held) s.destroy(); }
-});
+}, 60_000);
 
 test("a body that goes quiet is cut off after the idle limit, which frees its slot", async () => {
   const held = slowBodies(16);

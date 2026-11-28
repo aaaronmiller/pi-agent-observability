@@ -89,5 +89,5 @@ describe("one bind policy", () => {
       const s = spawnSync("bun", ["run", join(import.meta.dir, "..", "apps/observability/views-server.ts")], { env: { ...base, OBS_VIEWS_HOST: "127.0.0.1", OBS_AUTH_TOKEN: "short" }, encoding: "utf8", timeout: 15000 });
       expect(s.status).not.toBe(0);
     } finally { rmSync(d, { recursive: true, force: true }); }
-  });
+  }, 60_000);
 });

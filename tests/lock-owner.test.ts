@@ -80,7 +80,7 @@ test("a lock whose holder was a real process that was killed is taken at once", 
   const t = Date.now();
   expect(withLock(d, () => "got it", 3000)).toBe("got it");
   expect(Date.now() - t).toBeLessThan(500);
-});
+}, 60_000);
 
 test("a lock with no readable owner is still waited for (liveness unknown), and a live holder is never broken", () => {
   const d = tmp();

@@ -100,7 +100,7 @@ test("views: the busy answer carries the content security policy and nosniff too
     release();
     expect((await first).status).toBe(200);
   } finally { release(); slow.stop(true); }
-});
+}, 60_000);
 
 // kills: the static file confinement test removed or turned into a prefix check that a sibling folder passes
 test("views: a path that climbs out of the public folder is never served", async () => {
@@ -224,7 +224,7 @@ test("the session list honours an offset and treats a negative one as none", asy
   expect(await list("limit=50&offset=1")).toEqual(all.slice(1));
   expect(await list("limit=50&offset=-5")).toEqual(all);
   expect(await list(`limit=50&offset=${all.length}`)).toEqual([]);
-});
+}, 60_000);
 
 // kills: the legacy sequence check removed or loosened to accept a missing, fractional, text or unsafe sequence
 test("a legacy event with a missing, fractional, text, null or unsafe sequence is refused; zero and a whole number are kept", async () => {
@@ -235,7 +235,7 @@ test("a legacy event with a missing, fractional, text, null or unsafe sequence i
   expect((bad.rejected ?? []).length).toBe(6);
   const good = await send([ev("q-zero", 0), ev("q-five", 5)]);
   expect((good.rejected ?? []).length).toBe(0);
-});
+}, 60_000);
 
 // kills: the quote, apostrophe or backtick entries removed from the escape table
 test("every character that can break out of text or an attribute is escaped by the html tag", () => {

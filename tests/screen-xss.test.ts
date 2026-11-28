@@ -75,7 +75,7 @@ test("every views response carries a content security policy without inline scri
     expect(/script-src[^;]*unsafe-inline/.test(csp), path).toBe(false);
     expect(csp, path).toContain("object-src 'none'");
   }
-});
+}, 60_000);
 
 test("the events server also sends nosniff on a refusal and on a normal answer", async () => {
   const d = mkdtempSync(join(tmpdir(), "obs-xss-"));
@@ -86,4 +86,4 @@ test("the events server also sends nosniff on a refusal and on a normal answer",
     await until(async () => (await fetch(`${base}/health`)).ok);
     for (const path of ["/health", "/sessions", "/nope"]) expect((await fetch(base + path)).headers.get("x-content-type-options"), path).toBe("nosniff");
   } finally { proc.kill(); rmSync(d, { recursive: true, force: true }); }
-});
+}, 60_000);

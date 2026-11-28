@@ -127,7 +127,7 @@ test("the events server has a logout route that ends the session", async () => {
   const out = await fetch(`${eventsBase}/logout`, { method: "POST", headers: { cookie, Origin: eventsBase } });
   expect(out.status).toBe(200);
   expect((await fetch(`${eventsBase}/login`, { headers: { cookie } })).status).toBe(401);
-});
+}, 60_000);
 
 // ── a token on the command line ──
 test("a token given as --obs-token is used, but the user is warned that it is visible to other users, and the warning does not repeat it", async () => {

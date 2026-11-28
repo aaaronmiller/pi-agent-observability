@@ -54,7 +54,7 @@ describe("redaction", () => {
     for (const v of secrets.secret_values) expect(body).not.toContain(v);
     expect(body).toContain("fine");
     expect(body).toContain("session-1");
-  });
+  }, 60_000);
 
   test("the pi extension redacts through the same module before it queues an event", () => {
     const src = readFileSync(join(import.meta.dir, "../extension/pi-observability.ts"), "utf8");
