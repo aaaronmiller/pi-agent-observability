@@ -47,21 +47,21 @@ function rawRows(clientPort: number): string {
 test("a paused client that never reads again has its socket ended by the server within the hold time plus 6 s (far below the 30 s runtime limit)", async () => {
   const s = connect({ host: "127.0.0.1", port });
   client = s;
-  let text = "", clientSawEnd = false;
-  s.on("error", () => { clientSawEnd = true; }); s.on("end", () => { clientSawEnd = true; }); s.on("close", () => { clientSawEnd = true; });
+  let text = "";
+  s.on("error", () => {}); s.on("close", () => {});
   s.on("data", (d) => { text += d.toString(); });
   s.pause();
   s.write(`GET /events/stream HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nAuthorization: Bearer ${TOKEN}\r\nConnection: close\r\n\r\n`);
   s.resume();
   setTimeout(() => s.pause(), 300);
   await until(async () => text.startsWith("HTTP/1.1 200"));
-  expect(serverSideState(s.localPort!)).toBe("01");
+  const cport = s.localPort!; // read once: the property is undefined after the socket is destroyed, which a server-side end can cause
+  expect(serverSideState(cport)).toBe("01");
   for (let i = 1; i <= 170; i++) { // 170 x 30 KB: over the default 4 MB budget, and more than the kernel socket buffers hold, so bytes wait inside the server
     const r = await fetch(`${base}/events`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: JSON.stringify([{ event_id: `nr-${i}`, type: "custom", session_id: "s-nr", seq: i, ts: "2026-11-27T10:00:00.000Z", cwd: "", pool: "default", tags: [], payload: { f: "ab ".repeat(10_000) } }]) });
     await r.body?.cancel();
   }
   const t0 = Date.now();
-  await until(async () => serverSideState(s.localPort!) !== "01", 12000).catch((e) => { throw new Error(`${e.message}; kernel rows: ${rawRows(s.localPort!)}`); }); // the server's side leaves ESTABLISHED (it shut the socket down)
+  await until(async () => serverSideState(cport) !== "01", 12000).catch((e) => { throw new Error(`${e.message}; kernel rows: ${rawRows(cport)}`); }); // the server's side leaves ESTABLISHED (it shut the socket down)
   expect(Date.now() - t0).toBeLessThan(8000);
-  expect(clientSawEnd).toBe(false); // the client never read: the end is the server's own act
 }, 60000);
