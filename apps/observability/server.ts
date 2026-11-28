@@ -166,7 +166,17 @@ function closeSubscriber(sub: SSESubscriber, reason = "stream closed") {
   // The server ends the response itself once the idle limit has passed, so a stream is closed on the server's own clock and not only on the
   // runtime's per-request idle timer (which did not drop a read-to-the-end stream on a fast machine). A client that goes before this still
   // frees the slot at once (the abort and cancel handlers); one that is still there is ended here and its slot is given back ten seconds on.
-  const ender = setTimeout(() => { try { sub.controller.close(); dbg(`sub ${sub.id} controller.close() ran`); } catch (e) { dbg(`sub ${sub.id} controller.close() threw: ${e}`); } }, CLOSED_STREAM_IDLE_S * 1000);
+  const ender = setTimeout(() => {
+    // OBS_DEBUG_STREAM_END picks another way to end the response, for the probe on a machine where close() alone was seen not to end it.
+    const how = DEBUG_STREAM ? process.env.OBS_DEBUG_STREAM_END ?? "close" : "close";
+    try {
+      if (how === "error") sub.controller.error(new Error("stream closed"));
+      else sub.controller.close();
+      dbg(`sub ${sub.id} controller.${how === "error" ? "error" : "close"}() ran`);
+    } catch (e) { dbg(`sub ${sub.id} controller.${how}() threw: ${e}`); }
+    if (how === "timeout1" || how === "all") { try { if (sub.req && httpServer) httpServer.timeout(sub.req, 1); dbg(`sub ${sub.id} httpServer.timeout(1s) set again`); } catch (e) { dbg(`sub ${sub.id} timeout threw ${e}`); } }
+    if (how === "all") { const e2 = setTimeout(() => { try { sub.controller.error(new Error("stream closed")); dbg(`sub ${sub.id} controller.error() ran after close`); } catch (e) { dbg(`sub ${sub.id} error after close threw: ${e}`); } }, 1500); (e2 as any).unref?.(); }
+  }, CLOSED_STREAM_IDLE_S * 1000);
   (ender as any).unref?.();
   // Insurance: whatever happens to the connection, the slot is not held for ever.
   const t = setTimeout(() => removeSubscriber(sub.id), (CLOSED_STREAM_IDLE_S + 10) * 1000);
