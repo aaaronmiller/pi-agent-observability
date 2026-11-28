@@ -28,10 +28,9 @@ import { allRules } from "./watchdog/rules.js";
 import { deliverAlerts } from "./watchdog/deliver.js";
 import { MAX_BATCH } from "../../shared/envelope.js";
 import { closedHoldSeconds } from "./hold-seconds.js";
-import { UnreadTracker, sendQueues } from "./stream-unread.js";
+import { UnreadTracker, kernelKeys, readKernelQueues, sampleOnce, nextDelayMs } from "./stream-unread.js";
 import { IdleTracker, DEFAULT_STREAM_IDLE_MS } from "./stream-idle.js";
 import { createGate, isHealthCheck, LimitError, limitResponse, limitsFromEnv, malformedRequest, readBodyLimited } from "./limits.js";
-import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 
 // ─── Config ─────────────────────────────────────────────────────────────────
@@ -97,8 +96,8 @@ interface SSESubscriber {
   closed: boolean;
   /** Bytes given to this stream that its reader has not taken, from the kernel's send queue (stream-unread.ts). */
   unread: UnreadTracker;
-  /** The client's port, to find the connection in the kernel table. */
-  clientPort?: number;
+  /** The keys under which the kernel table shows this client's connection (address and port). */
+  kernelKeys: string[];
   req?: Request;
   controller: ReadableStreamDefaultController<Uint8Array>;
   pool?: string;
@@ -129,8 +128,8 @@ const STREAM_WINDOW_MS = envInt(process.env.OBS_STREAM_WINDOW_MS, 10_000);
 const STREAM_UNREAD_BYTES = envInt(process.env.OBS_STREAM_UNREAD_BYTES, 8 * 1024 * 1024);
 /** How often the kernel's connection table is read to see which streams' send queues are empty. */
 const STREAM_SAMPLE_MS = envInt(process.env.OBS_STREAM_SAMPLE_MS, 250);
-/** The client's port for each request, noted where the runtime tells it (the handler is not given the server). */
-const clientPorts = new WeakMap<Request, number>();
+/** The client's address and port for each request, noted where the runtime tells it (the handler is not given the server). */
+const clientPeers = new WeakMap<Request, { address: string; port: number }>();
 /** A reader that leaves frames waiting this long without ever taking them is closed, and its slot freed. */
 const STREAM_IDLE_MS = envInt(process.env.OBS_STREAM_IDLE_MS, DEFAULT_STREAM_IDLE_MS);
 
@@ -186,7 +185,7 @@ function addSubscriber(
   req?: Request,
 ): number {
   const id = nextSubId++;
-  subscribers.set(id, { id, controller, credential, release, windowBytes: 0, windowStart: Date.now(), closed: false, unread: new UnreadTracker(), clientPort: req ? clientPorts.get(req) : undefined, req, pool, tag, session_id, idle: new IdleTracker(STREAM_IDLE_MS) });
+  subscribers.set(id, { id, controller, credential, release, windowBytes: 0, windowStart: Date.now(), closed: false, unread: new UnreadTracker(), kernelKeys: req && clientPeers.has(req) ? kernelKeys(clientPeers.get(req)!.address, clientPeers.get(req)!.port) : [], req, pool, tag, session_id, idle: new IdleTracker(STREAM_IDLE_MS) });
   return id;
 }
 
@@ -256,18 +255,18 @@ function broadcastEvent(event: ObsEvent, rowId: number | bigint) {
   }
 }
 
-// Which streams' send queues are empty, read from the kernel's connection table (see stream-unread.ts). Where the table cannot be read
-// (not Linux) no stream gets a reading, its unread figure stays at 0, and only the window budget bounds it.
-setInterval(() => {
-  if (subscribers.size === 0 || !httpServer) return;
-  const port = (httpServer as any).port as number | undefined;
-  if (!port) return;
-  let queues: Map<number, number> | null = null;
-  for (const f of ["/proc/net/tcp", "/proc/net/tcp6"]) {
-    try { const found = sendQueues(readFileSync(f, "utf8"), port); queues ??= new Map(); for (const [k, v] of found) queues.set(k, v); } catch { /* no such table here */ }
-  }
-  for (const sub of subscribers.values()) sub.unread.observe(queues === null || sub.clientPort === undefined ? null : queues.get(sub.clientPort) ?? null);
-}, STREAM_SAMPLE_MS).unref?.();
+// Which streams' send queues are empty, read from the kernel's connection table (see stream-unread.ts): one read per tick for all
+// streams, off the event loop, and the tick slows down when a read is slow. Where the table cannot be read no stream is credited, so
+// each is bounded by what it has been given in total (README, held row H-56).
+const sampleLoop = async () => {
+  let took = 0;
+  try {
+    const port = (httpServer as any)?.port as number | undefined;
+    if (port && subscribers.size > 0) took = await sampleOnce(() => readKernelQueues(port), [...subscribers.values()].map((v) => ({ keys: v.kernelKeys, tracker: v.unread })));
+  } catch { /* try again next tick */ }
+  (setTimeout(sampleLoop, nextDelayMs(STREAM_SAMPLE_MS, took)) as any).unref?.();
+};
+(setTimeout(sampleLoop, STREAM_SAMPLE_MS) as any).unref?.();
 
 // A heartbeat on every stream: it also finds a connection that has gone away, which is only seen when something is written to it.
 setInterval(() => {
@@ -710,8 +709,8 @@ httpServer = Bun.serve({
     const release = isHealthCheck(req) ? () => {} : gate.enter(server.requestIP(req)?.address ?? "unknown", access.check(req).ok);
     if (!release) return limitResponse(503);
     let r: Response;
-    const peer = server.requestIP(req)?.port;
-    if (peer !== undefined) clientPorts.set(req, peer);
+    const peer = server.requestIP(req);
+    if (peer) clientPeers.set(req, { address: peer.address, port: peer.port });
     try { r = await handle(req, server.requestIP(req)?.address ?? "unknown"); } catch (err) { r = err instanceof LimitError ? limitResponse(err.status) : jsonResponse({ error: "internal error" }, 500); } finally { release(); }
     try { r.headers.set("x-content-type-options", "nosniff"); } catch { /* a response whose headers are fixed already carries its own */ }
     return r;

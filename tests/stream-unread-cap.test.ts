@@ -30,25 +30,25 @@ afterAll(() => { for (const c of children) c.kill(); proc?.kill(); rmSync(dir, {
 
 const rssMb = (pid: number) => { const m = /VmRSS:\s+(\d+) kB/.exec(readFileSync(`/proc/${pid}/status`, "utf8")); return m ? Number(m[1]) / 1024 : 0; };
 
-test("unit: the tracker counts bytes given since the send queue was last seen empty, and says nothing before it has seen the kernel", () => {
+test("unit: the tracker counts bytes given since the send queue was last seen empty a whole tick ago", () => {
   const t = new UnreadTracker();
   t.give(1000);
-  expect(t.unread(), "no kernel reading yet: no figure").toBe(0);
-  t.observe(null);
-  expect(t.unread(), "an unreadable table is no reading").toBe(0);
   t.observe(500);
   expect(t.unread()).toBe(1000);
   t.give(2000);
   t.observe(700);
   expect(t.unread(), "a non-empty queue does not move the mark").toBe(3000);
   expect(t.wouldBe(100)).toBe(3100);
+  t.give(2000);
   t.observe(0);
-  expect(t.unread(), "an empty queue: everything given so far was taken").toBe(0);
+  expect(t.unread(), "an empty queue credits what was given before the previous tick, not the last 2000").toBe(2000);
+  t.observe(0);
+  expect(t.unread(), "a second empty tick: everything given so far was taken").toBe(0);
   t.give(40);
   expect(t.unread()).toBe(40);
 });
 
-test("unit: the kernel table is read for one local port only, as client port -> send queue bytes", () => {
+test("unit: the kernel table is read for one local port only, as client address:port -> send queue bytes", () => {
   const text = [
     "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
     "   0: 0100007F:A8F0 0100007F:D431 01 00280000:00000000 00:00000000 00000000  1000        0 1 1 1",
@@ -56,7 +56,7 @@ test("unit: the kernel table is read for one local port only, as client port -> 
     "   2: 0100007F:1F90 0100007F:D433 01 00000FFF:00000000 00:00000000 00000000  1000        0 3 1 1",
   ].join("\n");
   const m = sendQueues(text, 0xA8F0);
-  expect([...m.entries()]).toEqual([[0xD431, 0x280000], [0xD432, 0]]);
+  expect([...m.entries()]).toEqual([["0100007F:D431", 0x280000], ["0100007F:D432", 0]]);
 });
 
 test("a client that stopped reading, fed at 2 MB/s (half the budget), is closed at the cap with the server's memory bounded; a client that reads is not touched", async () => {

@@ -73,6 +73,7 @@ const INPUT_FILES: Record<string, string> = {
   "apps/observability/settings.ts": "the operator's settings file: an input the operator names",
   "apps/observability/versions.ts": "the component's own VERSION file, shipped with the code",
   "apps/observability/read-interface/answers.ts": "a harness's own session log, read by locator: an input",
+  "apps/observability/stream-unread.ts": "the kernel's own connection table (/proc/net/tcp), read-only and not state: it holds the send queue of each stream's socket",
   "apps/observability/views-server.ts": "the shipped screen files, read-only and confined to public/",
 };
 function sources(dir: string, out: string[] = []): string[] {
