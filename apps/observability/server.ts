@@ -29,7 +29,7 @@ import { allRules } from "./watchdog/rules.js";
 import { deliverAlerts } from "./watchdog/deliver.js";
 import { MAX_BATCH } from "../../shared/envelope.js";
 import { closedHoldSeconds } from "./hold-seconds.js";
-import { UnreadTracker, kernelKeys, readKernelQueues, sampleOnce, nextDelayMs } from "./stream-unread.js";
+import { UnreadTracker, unreadCap, kernelKeys, readKernelQueues, sampleOnce, nextDelayMs } from "./stream-unread.js";
 import { IdleTracker, DEFAULT_STREAM_IDLE_MS } from "./stream-idle.js";
 import { createGate, isHealthCheck, LimitError, limitResponse, limitsFromEnv, malformedRequest, readBodyLimited } from "./limits.js";
 import { createHash } from "node:crypto";
@@ -130,7 +130,7 @@ const STREAM_WINDOW_MS = envInt(process.env.OBS_STREAM_WINDOW_MS, 10_000);
  * by it, and a reader that has stopped is cut after at most two windows of feed instead of never; the runtime's buffer for one stream
  * then holds at most this much (and 32 streams at most 256 MB, where there was no bound). The budget above still bounds each window.
  */
-const STREAM_UNREAD_BYTES = envInt(process.env.OBS_STREAM_UNREAD_BYTES, 8 * 1024 * 1024);
+const STREAM_UNREAD_BYTES = unreadCap(envInt(process.env.OBS_STREAM_UNREAD_BYTES, 8 * 1024 * 1024), STREAM_QUEUE_BYTES);
 /** How often the kernel's connection table is read to see which streams' send queues are empty. */
 const STREAM_SAMPLE_MS = envInt(process.env.OBS_STREAM_SAMPLE_MS, 250);
 /** The client's address and port for each request, noted where the runtime tells it (the handler is not given the server). */

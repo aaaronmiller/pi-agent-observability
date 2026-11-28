@@ -164,3 +164,13 @@ test("finding 4 (security): a flood of replay-closing reconnects from one creden
   expect(await s2.status("", { "last-event-id": "0" })).toBe(503);
   for (const c of ctls) c.abort();
 }, 90000);
+
+test("finding 7: OBS_STREAM_UNREAD_BYTES below the window budget is raised to it, so a healthy reader is not cut by a normal frame", async () => {
+  const s = await start({ OBS_STREAM_UNREAD_BYTES: "1000", OBS_STREAM_QUEUE_BYTES: "20000" });
+  const got = s.read("?session_id=s-f7", {}, (f) => evIds(f).length >= 1 || closed(f), 4000);
+  await Bun.sleep(300);
+  await s.post("s-f7", 1, { filler: WORDS(5000) });
+  const fs = await got;
+  expect(closed(fs)).toBe(false);
+  expect(evIds(fs).length).toBe(1);
+}, 30000);

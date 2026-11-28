@@ -70,3 +70,11 @@ test("a slow read slows the tick down, within a bound", () => {
   expect(nextDelayMs(250, 100)).toBe(2000);
   expect(nextDelayMs(250, 100_000)).toBe(5000);
 });
+
+import { unreadCap } from "../apps/observability/stream-unread";
+
+test("finding 7: the unread cap is never below the window budget, so a budget-sized burst to a healthy reader cannot trip it", () => {
+  expect(unreadCap(1_000_000, 4_194_304)).toBe(4_194_304);
+  expect(unreadCap(8_388_608, 4_194_304)).toBe(8_388_608);
+  expect(unreadCap(4_194_304, 4_194_304)).toBe(4_194_304);
+});

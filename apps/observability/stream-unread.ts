@@ -14,6 +14,9 @@
  * up sees its queue empty between events and the figure falls to zero; a reader that has stopped leaves the queue non-empty, `taken`
  * stays where it was, and the figure grows with every frame until the stream is closed at the cap.
  */
+/** The unread cap actually used: never below the stream's window budget, whatever OBS_STREAM_UNREAD_BYTES says. */
+export const unreadCap = (configured: number, queueBytes: number): number => Math.max(configured, queueBytes);
+
 /** The bytes of one stream's reading are matched to its kernel row by the client's address AND port (and the server's port). */
 export class UnreadTracker {
   private handed = 0;
