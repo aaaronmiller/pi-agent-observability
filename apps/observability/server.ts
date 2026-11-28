@@ -142,7 +142,11 @@ function pushSSE(sub: SSESubscriber, data: string): boolean {
   if (sub.closed) return false;
   const now = Date.now();
   if (now - sub.windowStart >= STREAM_WINDOW_MS) { sub.windowStart = now; sub.windowBytes = 0; }
-  const frame = new TextEncoder().encode(data);
+  let frame = new TextEncoder().encode(data);
+  // One frame bigger than the whole budget is never sent: the stream is told it was skipped (a few bytes) and stays open.
+  if (frame.byteLength > STREAM_QUEUE_BYTES) frame = new TextEncoder().encode(`event: skipped\ndata: {"reason":"event larger than the stream budget"}\n\n`);
+  // The runtime's own queue, where it reports one: a stream whose queue is full is a reader that is not reading.
+  if (sub.controller.desiredSize !== null && sub.controller.desiredSize <= 0) { closeSubscriber(sub, "reader is not keeping up with the events sent"); return false; }
   if (sub.windowBytes + frame.byteLength > STREAM_QUEUE_BYTES) { closeSubscriber(sub, "reader is not keeping up with the events sent"); return false; }
   try { sub.controller.enqueue(frame); } catch { closeSubscriber(sub); return false; }
   sub.windowBytes += frame.byteLength;
@@ -551,8 +555,9 @@ async function handle(req: Request, client = "unknown"): Promise<Response> {
     let mineCount = 0;
     for (const sub of subscribers.values()) if (sub.credential === credential) mineCount++;
     if (subscribers.size >= MAX_STREAMS || mineCount >= MAX_STREAMS_PER_TOKEN) return limitResponse(503);
-    const release = gate.enter(client);
-    if (!release) return limitResponse(503);
+    // Streams live long, so they have their own budget (the caps above) and never hold a slot of the request gate:
+    // a full set of streams cannot refuse or delay an emit or an ordinary read.
+    const release = null;
 
     let subId: number | undefined;
 
@@ -566,7 +571,7 @@ async function handle(req: Request, client = "unknown"): Promise<Response> {
       cancel() {
         if (subId !== undefined) { const sub = subscribers.get(subId); if (sub) sub.closed = true; removeSubscriber(subId); }
       },
-    });
+    }, { highWaterMark: STREAM_QUEUE_BYTES, size: (chunk) => chunk?.byteLength ?? 1 });
 
     // A client that goes away frees its slot and its queue at once, not at the next write.
     req.signal.addEventListener("abort", () => { const sub = subId === undefined ? undefined : subscribers.get(subId); if (sub) { sub.closed = true; removeSubscriber(sub.id); } }, { once: true });
