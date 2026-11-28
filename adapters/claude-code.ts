@@ -30,7 +30,7 @@ import { sessionClassOf } from "./shared/envelope-form.ts";
 
 const RESULT_TEXT_MAX = 2000;
 /** A hook never waits longer than this for the store: the send is best effort and what is not taken stays in the buffer for the next hook (review 4, finding 2). */
-const SEND_DEADLINE_MS = 30;
+const SEND_DEADLINE_MS = Number(process.env.OBS_HOOK_SEND_DEADLINE_MS) > 0 ? Number(process.env.OBS_HOOK_SEND_DEADLINE_MS) : 30; // the variable is for tests that check delivery rather than the deadline
 const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
 
 interface TranscriptTail {
@@ -60,14 +60,16 @@ async function main() {
       client.emit("agent_start", { prompt, images_count: 0 });
       break;
     }
-    case "PreToolUse":
+    case "PreToolUse": {
+      const { args, truncated } = truncateArgs(event.tool_input || {});
       client.emit("tool_call", {
         tool_call_id: event.tool_use_id || `tc-${Date.now()}`,
         tool_name: event.tool_name || "",
-        args: event.tool_input || {},
-        args_truncated: false,
+        args,
+        args_truncated: truncated,
       });
       break;
+    }
     case "PostToolUse": {
       const { text, truncated } = resultText(event.tool_response);
       client.emit("tool_result", {
@@ -110,15 +112,40 @@ async function main() {
       break;
     default:
       if (!event.tool_name) return;
+      const { args, truncated } = truncateArgs(event.tool_input || {});
       client.emit("tool_call", {
         tool_call_id: event.tool_use_id || `tc-${Date.now()}`,
         tool_name: event.tool_name,
-        args: event.tool_input || {},
-        args_truncated: false,
+        args,
+        args_truncated: truncated,
       });
   }
 
   await client.drain(SEND_DEADLINE_MS);
+}
+
+/**
+ * Cuts tool arguments down before they are redacted or buffered (review 4, finding 3): each string to ARG_STRING_MAX characters,
+ * at most ARG_NODES_MAX values in all, at most ARG_DEPTH_MAX levels deep. A Write of a large file or a pasted blob costs the same as a small call.
+ */
+const ARG_STRING_MAX = 2000;
+const ARG_NODES_MAX = 200;
+const ARG_DEPTH_MAX = 6;
+export function truncateArgs(input: unknown): { args: Record<string, unknown>; truncated: boolean } {
+  let truncated = false;
+  let nodes = 0;
+  const walk = (v: unknown, depth: number): unknown => {
+    if (++nodes > ARG_NODES_MAX) { truncated = true; return undefined; }
+    if (typeof v === "string") { if (v.length > ARG_STRING_MAX) { truncated = true; return v.slice(0, ARG_STRING_MAX); } return v; }
+    if (v === null || typeof v !== "object") return v;
+    if (depth >= ARG_DEPTH_MAX) { truncated = true; return "[nested]"; }
+    if (Array.isArray(v)) return v.map((x) => walk(x, depth + 1)).filter((x) => x !== undefined);
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(v as object)) { const w = walk((v as any)[k], depth + 1); if (w !== undefined) out[k.length > 200 ? k.slice(0, 200) : k] = w; }
+    return out;
+  };
+  const args = walk(input, 0);
+  return { args: args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {}, truncated };
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -216,11 +243,13 @@ async function readAllStdin(): Promise<string> {
   }
 }
 
-const startedAt = performance.now();
-main()
-  .catch((err) => console.error(`[obs-claude-code] ${err?.message ?? err}`))
-  .finally(() => {
-    // Set OBS_HOOK_TIMING=1 to see how long the hook's own work took (from the start of main to its end, not the runtime's start-up).
-    if (process.env.OBS_HOOK_TIMING === "1") console.error(`[obs-claude-code] main took ${(performance.now() - startedAt).toFixed(1)} ms`);
-    process.exit(0);
-  });
+if (import.meta.main) {
+  const startedAt = performance.now();
+  main()
+    .catch((err) => console.error(`[obs-claude-code] ${err?.message ?? err}`))
+    .finally(() => {
+      // Set OBS_HOOK_TIMING=1 to see how long the hook's own work took (from the start of main to its end, not the runtime's start-up).
+      if (process.env.OBS_HOOK_TIMING === "1") console.error(`[obs-claude-code] main took ${(performance.now() - startedAt).toFixed(1)} ms`);
+      process.exit(0);
+    });
+}

@@ -17,7 +17,7 @@ async function drive(adapter: string, fixture: string, env: Record<string, strin
   try {
     const p = Bun.spawn(["bun", "run", join(import.meta.dir, "..", adapter), ...args], {
       stdin: viaStdin ? Bun.file(fx(fixture)) : "ignore", stdout: "pipe", stderr: "pipe",
-      env: { PATH: process.env.PATH!, HOME: home, OBS_LOCAL_STATE: join(home, "state"), OBS_SERVER_URL: `http://127.0.0.1:${srv.port}`, ...env },
+      env: { PATH: process.env.PATH!, HOME: home, OBS_LOCAL_STATE: join(home, "state"), OBS_SERVER_URL: `http://127.0.0.1:${srv.port}`, OBS_HOOK_SEND_DEADLINE_MS: "10000", ...env },
     });
     await p.exited;
   } finally { srv.stop(true); }
