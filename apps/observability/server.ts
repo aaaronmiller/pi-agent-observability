@@ -7,6 +7,7 @@
 
 import { Database } from "bun:sqlite";
 import * as path from "node:path";
+import * as os from "node:os";
 import { atomicWriteOwnerOnly, readFileNoFollow, tightenOwnerDir } from "../../adapters/shared/safe-fs.js";
 import { createDb, prepare, toRow, toSessionRow, rowToSession, rowToEvent } from "./db.js";
 import { MAX_REQUEST_BYTES } from "../../shared/types.js";
@@ -26,7 +27,7 @@ import { WatchdogRunner } from "./watchdog/runner.js";
 import { allRules } from "./watchdog/rules.js";
 import { deliverAlerts } from "./watchdog/deliver.js";
 import { MAX_BATCH } from "../../shared/envelope.js";
-import { createGate, LimitError, limitResponse, limitsFromEnv, readBodyLimited } from "./limits.js";
+import { createGate, isHealthCheck, LimitError, limitResponse, limitsFromEnv, malformedRequest, readBodyLimited } from "./limits.js";
 import { createHash } from "node:crypto";
 
 // ─── Config ─────────────────────────────────────────────────────────────────
@@ -68,9 +69,15 @@ const readService = createReadService({ partsRoot: process.env.OBS_PARTS_ROOT ||
 const db: Database = createDb(DB_PATH);
 const q = prepare(db);
 const startTime = Date.now();
+/** A path as the banner shows it: relative to the home folder when it sits under it, otherwise just the file name. */
+function shownPath(p: string): string {
+  const home = os.homedir();
+  const rel = path.relative(home, p);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel) ? `~/${rel}` : path.basename(p);
+}
 
 console.log(`\n  pi-observability server v${VERSION}`);
-console.log(`  DB:    ${DB_PATH}\n`);
+console.log(`  DB:    ${shownPath(DB_PATH)}\n`);
 
 // ─── SSE subscriber registry ────────────────────────────────────────────────
 
@@ -611,7 +618,9 @@ httpServer = Bun.serve({
   hostname: HOST,
   idleTimeout: 30,
   fetch: async (req, server) => {
-    const release = gate.enter(server.requestIP(req)?.address ?? "unknown");
+    if (malformedRequest(req)) return jsonResponse({ error: "bad request" }, 400);
+    // The liveness check costs almost nothing and must answer while slow bodies hold every slot.
+    const release = isHealthCheck(req) ? () => {} : gate.enter(server.requestIP(req)?.address ?? "unknown");
     if (!release) return limitResponse(503);
     let r: Response;
     try { r = await handle(req, server.requestIP(req)?.address ?? "unknown"); } catch (err) { r = err instanceof LimitError ? limitResponse(err.status) : jsonResponse({ error: "internal error" }, 500); } finally { release(); }

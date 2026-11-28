@@ -9,20 +9,21 @@ export class LimitError extends Error {
   constructor(readonly status: 408 | 413 | 415 | 503) { super(FIXED_MESSAGE[status]); }
 }
 
-export type Limits = { maxBytes: number; bodyDeadlineMs: number; maxInFlight: number; maxInFlightPerClient: number };
+export type Limits = { maxBytes: number; bodyDeadlineMs: number; bodyIdleMs: number; maxInFlight: number; maxInFlightPerClient: number };
 
 export function limitsFromEnv(env: Record<string, string | undefined>, maxBytes: number): Limits {
   const n = (v: string | undefined, d: number) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : d; };
   return {
     maxBytes: n(env.OBS_MAX_BODY_BYTES, maxBytes),
     bodyDeadlineMs: n(env.OBS_BODY_DEADLINE_MS, 15_000),
+    bodyIdleMs: n(env.OBS_BODY_IDLE_MS, 5_000),
     maxInFlight: n(env.OBS_MAX_IN_FLIGHT, 64),
     maxInFlightPerClient: n(env.OBS_MAX_IN_FLIGHT_PER_CLIENT, 16),
   };
 }
 
 /** Reads a request body, refusing at once when the declared length is over the limit and as soon as the streamed bytes pass it. */
-export async function readBodyLimited(req: Request, limits: Pick<Limits, "maxBytes" | "bodyDeadlineMs">): Promise<Uint8Array> {
+export async function readBodyLimited(req: Request, limits: Pick<Limits, "maxBytes" | "bodyDeadlineMs"> & { bodyIdleMs?: number }): Promise<Uint8Array> {
   const enc = (req.headers.get("content-encoding") ?? "").trim().toLowerCase();
   if (enc !== "" && enc !== "identity") throw new LimitError(415); // a compressed body could expand past the byte limit; it is refused, not unpacked
   const declared = req.headers.get("content-length");
@@ -32,12 +33,18 @@ export async function readBodyLimited(req: Request, limits: Pick<Limits, "maxByt
   const chunks: Uint8Array[] = [];
   let total = 0;
   let timedOut = false;
-  const timer = setTimeout(() => { timedOut = true; reader.cancel().catch(() => {}); }, limits.bodyDeadlineMs);
+  const cut = () => { timedOut = true; reader.cancel().catch(() => {}); };
+  const timer = setTimeout(cut, limits.bodyDeadlineMs);
+  // A body that sends nothing for a while is cut off well before the whole-body deadline, so a trickle cannot hold a slot for all of it.
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  const armIdle = () => { if (limits.bodyIdleMs) { if (idle) clearTimeout(idle); idle = setTimeout(cut, limits.bodyIdleMs); } };
+  armIdle();
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (timedOut) throw new LimitError(408);
       if (done) break;
+      armIdle();
       total += value.byteLength;
       if (total > limits.maxBytes) { reader.cancel().catch(() => {}); throw new LimitError(413); }
       chunks.push(value);
@@ -45,7 +52,7 @@ export async function readBodyLimited(req: Request, limits: Pick<Limits, "maxByt
   } catch (e) {
     if (e instanceof LimitError) throw e;
     throw new LimitError(timedOut ? 408 : 413);
-  } finally { clearTimeout(timer); }
+  } finally { clearTimeout(timer); if (idle) clearTimeout(idle); }
   const out = new Uint8Array(total);
   let off = 0;
   for (const c of chunks) { out.set(c, off); off += c.byteLength; }
@@ -74,4 +81,20 @@ export function createGate(limits: Pick<Limits, "maxInFlight" | "maxInFlightPerC
 
 export function limitResponse(status: 408 | 413 | 415 | 503): Response {
   return new Response(JSON.stringify({ error: FIXED_MESSAGE[status] }), { status, headers: { "content-type": "application/json", "x-content-type-options": "nosniff", connection: "close" } });
+}
+
+/**
+ * A request whose address cannot be read (a Host value that is not a host, a port out of range) or whose path holds an encoded NUL
+ * is the sender's fault: it is answered 400 before anything else looks at it, never a server fault.
+ */
+export function malformedRequest(req: Request): boolean {
+  let u: URL;
+  try { u = new URL(req.url); } catch { return true; }
+  return /%00/i.test(u.pathname);
+}
+
+/** True for the unauthenticated liveness check, which is answered even when every request slot is taken. */
+export function isHealthCheck(req: Request): boolean {
+  if (req.method.toUpperCase() !== "GET") return false;
+  try { return new URL(req.url).pathname === "/health"; } catch { return false; }
 }

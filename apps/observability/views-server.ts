@@ -7,7 +7,7 @@
  */
 import { join, resolve, sep } from "node:path";
 import { bindPolicy, hostAllowed, isLoopbackAddress, originAllowed } from "./access.js";
-import { createGate, LimitError, limitResponse, limitsFromEnv, readBodyLimited, type Limits } from "./limits.js";
+import { createGate, LimitError, limitResponse, limitsFromEnv, malformedRequest, readBodyLimited, type Limits } from "./limits.js";
 import { MAX_REQUEST_BYTES } from "../../shared/types.js";
 
 const MIME: Record<string, string> = {
@@ -46,6 +46,7 @@ export function createViewsServer(o: { eventsUrl: string; loopbackOnly?: boolean
   const events = o.eventsUrl.replace(/\/+$/, "");
   return {
     async fetch(req: Request, server?: { requestIP(r: Request): { address: string } | null }): Promise<Response> {
+      if (malformedRequest(req)) return secure(new Response(JSON.stringify({ error: "bad request" }), { status: 400, headers: { "content-type": "application/json" } }));
       const release = gate.enter(server?.requestIP(req)?.address ?? "unknown");
       if (!release) return secure(limitResponse(503));
       try { return secure(await handle(req)); } catch (e) { return secure(e instanceof LimitError ? limitResponse(e.status) : new Response("{}", { status: 500 })); } finally { release(); }
