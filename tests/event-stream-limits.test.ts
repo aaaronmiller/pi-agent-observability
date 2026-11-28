@@ -1,0 +1,87 @@
+// Finding 3: the event stream has caps (total and per credential), a bounded queue per stream that drops a slow reader
+// with a clear close, streams counted by the in-flight gate, and memory released on close.
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { connect, type Socket } from "node:net";
+import { testEnv, freePort, until } from "./harness";
+
+const TOKEN = "stream-limits-token-1234567890";
+const OTHER = "stream-limits-other-1234567890";
+let dir: string, proc: ReturnType<typeof Bun.spawn>, base: string, port: number;
+
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), "obs-streams-"));
+  port = freePort();
+  const env = testEnv(dir, { OBS_PORT: String(port), OBS_HOST: "127.0.0.1", OBS_AUTH_TOKEN: TOKEN, OBS_AUTH_TOKEN_READ_ONLY: OTHER, OBS_STREAM_HEARTBEAT_MS: "400", OBS_MAX_STREAMS: "5", OBS_MAX_STREAMS_PER_TOKEN: "3", OBS_STREAM_QUEUE_BYTES: "262144", OBS_MAX_IN_FLIGHT: "50", OBS_MAX_IN_FLIGHT_PER_CLIENT: "50" });
+  proc = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "apps/observability/server.ts")], { stdout: "ignore", stderr: "ignore", env });
+  base = `http://127.0.0.1:${port}`;
+  await until(async () => (await fetch(`${base}/health`)).ok);
+}, 30000);
+afterAll(() => { proc?.kill(); rmSync(dir, { recursive: true, force: true }); });
+
+/** A raw stream client that reads only when told to. */
+function openStream(token: string): { s: Socket; head: Promise<number>; received: () => number; ended: Promise<boolean>; text: () => string; resume: () => void } {
+  const s = connect({ host: "127.0.0.1", port });
+  let bytes = 0, got = "", all = "";
+  let resolveHead: (n: number) => void; const head = new Promise<number>((r) => { resolveHead = r; });
+  const ended = new Promise<boolean>((r) => { s.on("end", () => r(true)); s.on("close", () => r(true)); s.on("error", () => r(true)); });
+  s.pause();
+  s.on("data", (d) => { bytes += d.length; all += d.toString(); if (!got) { got = d.toString(); resolveHead(Number(/^HTTP\/1\.1 (\d+)/.exec(got)?.[1] ?? 0)); } });
+  s.write(`GET /events/stream HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nAuthorization: Bearer ${token}\r\nConnection: close\r\n\r\n`);
+  s.resume(); // read the first answer, then stop reading
+  setTimeout(() => s.pause(), 300);
+  return { s, head, received: () => bytes, ended, text: () => all, resume: () => s.resume() };
+}
+const post = (n: number) => fetch(`${base}/events`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: JSON.stringify([{ event_id: `ev-${n}-${Math.random()}`, type: "custom", session_id: "s-stream", seq: n, ts: "2026-11-27T10:00:00.000Z", cwd: "", pool: "default", tags: [], payload: { filler: "x".repeat(30_000) } }]) });
+
+/** Memory and slots are released on close: the credential's whole allowance can be taken again. */
+async function allSlotsFree() {
+  await until(async () => {
+    const cs = [1, 2, 3].map(() => openStream(TOKEN));
+    const codes = await Promise.all(cs.map((c) => c.head));
+    for (const c of cs) c.s.destroy();
+    return codes.every((n) => n === 200);
+  }, 10000);
+}
+
+test("streams are capped per credential and in total, with a clear refusal", async () => {
+  const mine = [openStream(TOKEN), openStream(TOKEN), openStream(TOKEN)];
+  for (const c of mine) expect(await c.head).toBe(200);
+  const fourth = await fetch(`${base}/events/stream`, { headers: { authorization: `Bearer ${TOKEN}` } });
+  expect(fourth.status).toBe(503);
+  expect((await fourth.json()).error).toBe("server busy");
+  const theirs = [openStream(OTHER), openStream(OTHER)];
+  for (const c of theirs) expect(await c.head).toBe(200);
+  const sixth = await fetch(`${base}/events/stream`, { headers: { authorization: `Bearer ${OTHER}` } });
+  expect(sixth.status).toBe(503); // five in total
+  for (const c of [...mine, ...theirs]) c.s.destroy();
+  // memory and slots are released on close: a new stream is accepted again
+  await allSlotsFree();
+});
+
+test("a stream given more than its budget is closed with a clear frame and nothing more is buffered for it; a fresh stream still works", async () => {
+  await allSlotsFree();
+  // a slot of a closed probe may still be on its way back; take one as soon as it is free
+  let slow = openStream(TOKEN); // never reads after its first answer
+  for (let i = 0; i < 40 && (await slow.head) !== 200; i++) { slow.s.destroy(); await Bun.sleep(100); slow = openStream(TOKEN); }
+  expect(await slow.head).toBe(200);
+  const N = 300; // about 9 MB broadcast: far more than the stream's budget
+  for (let i = 1; i <= N; i++) { const r = await post(i); await r.body?.cancel(); }
+  slow.resume();
+  expect(await Promise.race([slow.ended, Bun.sleep(8000).then(() => false)])).toBe(true); // closed by the server
+  expect(slow.received()).toBeLessThan(600_000);        // got the budget, not the 9 MB
+  expect(slow.text()).toContain("event: closed");        // and was told why
+  await allSlotsFree();
+  let fresh = await fetch(`${base}/events/stream`, { headers: { authorization: `Bearer ${TOKEN}` } });
+  for (let i = 0; i < 40 && fresh.status !== 200; i++) { await Bun.sleep(100); fresh = await fetch(`${base}/events/stream`, { headers: { authorization: `Bearer ${TOKEN}` } }); }
+  expect(fresh.status).toBe(200);
+  const reader = fresh.body!.getReader();
+  await reader.read(); // hello
+  const small = await fetch(`${base}/events`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: JSON.stringify([{ event_id: "ev-small", type: "custom", session_id: "s-small", seq: 1, ts: "2026-11-27T10:00:00.000Z", cwd: "", pool: "default", tags: [], payload: { a: 1 } }]) });
+  await small.body?.cancel();
+  const got = await Promise.race([reader.read(), Bun.sleep(5000).then(() => null)]);
+  expect(got && new TextDecoder().decode((got as any).value)).toContain("ev-small");
+  await reader.cancel();
+}, 120000);

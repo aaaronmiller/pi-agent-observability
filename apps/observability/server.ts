@@ -27,6 +27,7 @@ import { allRules } from "./watchdog/rules.js";
 import { deliverAlerts } from "./watchdog/deliver.js";
 import { MAX_BATCH } from "../../shared/envelope.js";
 import { createGate, LimitError, limitResponse, limitsFromEnv, readBodyLimited } from "./limits.js";
+import { createHash } from "node:crypto";
 
 // ─── Config ─────────────────────────────────────────────────────────────────
 
@@ -75,6 +76,12 @@ console.log(`  DB:    ${DB_PATH}\n`);
 
 interface SSESubscriber {
   id: number;
+  credential: string;
+  release: (() => void) | null;
+  /** Bytes handed to this stream in the current window, and when the window began. */
+  windowBytes: number;
+  windowStart: number;
+  closed: boolean;
   controller: ReadableStreamDefaultController<Uint8Array>;
   pool?: string;
   tag?: string;
@@ -84,30 +91,62 @@ interface SSESubscriber {
 let nextSubId = 1;
 const subscribers = new Map<number, SSESubscriber>();
 
+// Caps on streams: in total and for one credential; a queue per stream that is bounded in bytes.
+const envInt = (v: string | undefined, d: number) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? Math.floor(x) : d; };
+const MAX_STREAMS = envInt(process.env.OBS_MAX_STREAMS, 32);
+const MAX_STREAMS_PER_TOKEN = envInt(process.env.OBS_MAX_STREAMS_PER_TOKEN, 8);
+// The server hands a stream's bytes to the runtime's own send buffer, which it does not let us measure or bound, so the
+// bound is on what one stream may be given: at most STREAM_QUEUE_BYTES in each STREAM_WINDOW_MS. A stream over that
+// (a reader that does not keep up, or a flood) gets a closing frame and is closed; nothing more is buffered for it.
+const STREAM_QUEUE_BYTES = envInt(process.env.OBS_STREAM_QUEUE_BYTES, 4 * 1024 * 1024);
+const STREAM_WINDOW_MS = envInt(process.env.OBS_STREAM_WINDOW_MS, 10_000);
+
+/** Who a stream belongs to, for the per-credential cap: a digest of the bearer value or the session cookie, never the value. */
+function credentialKey(req: Request): string {
+  const raw = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? /(?:^|;\s*)obs_session=([A-Za-z0-9_-]+)/.exec(req.headers.get("cookie") ?? "")?.[1] ?? "none";
+  return createHash("sha256").update(raw).digest("hex").slice(0, 16);
+}
+
 function addSubscriber(
   controller: ReadableStreamDefaultController<Uint8Array>,
+  credential: string,
+  release: (() => void) | null,
   pool?: string,
   tag?: string,
   session_id?: string,
 ): number {
   const id = nextSubId++;
-  subscribers.set(id, { id, controller, pool, tag, session_id });
+  subscribers.set(id, { id, controller, credential, release, windowBytes: 0, windowStart: Date.now(), closed: false, pool, tag, session_id });
   return id;
 }
 
+/** Forgets a stream and gives its in-flight slot back; safe to call twice. */
 function removeSubscriber(id: number) {
+  const sub = subscribers.get(id);
+  if (!sub) return;
   subscribers.delete(id);
+  try { sub.release?.(); } catch { /* released already */ }
 }
 
-/** Push an SSE-formatted event to one subscriber. Returns false if closed. */
+/** Closes a stream with a clear closing frame and frees its slot. Nothing more is sent to it. */
+function closeSubscriber(sub: SSESubscriber, reason = "stream closed") {
+  if (sub.closed) return;
+  sub.closed = true;
+  removeSubscriber(sub.id);
+  try { sub.controller.enqueue(new TextEncoder().encode(`event: closed\ndata: ${JSON.stringify({ reason })}\n\n`)); } catch { /* gone already */ }
+  try { sub.controller.close(); } catch { /* closed already */ }
+}
+
+/** Gives one subscriber an SSE-formatted frame, within its byte budget for the window. Returns false when the stream is closed. */
 function pushSSE(sub: SSESubscriber, data: string): boolean {
-  try {
-    sub.controller.enqueue(new TextEncoder().encode(data));
-    return true;
-  } catch {
-    removeSubscriber(sub.id);
-    return false;
-  }
+  if (sub.closed) return false;
+  const now = Date.now();
+  if (now - sub.windowStart >= STREAM_WINDOW_MS) { sub.windowStart = now; sub.windowBytes = 0; }
+  const frame = new TextEncoder().encode(data);
+  if (sub.windowBytes + frame.byteLength > STREAM_QUEUE_BYTES) { closeSubscriber(sub, "reader is not keeping up with the events sent"); return false; }
+  try { sub.controller.enqueue(frame); } catch { closeSubscriber(sub); return false; }
+  sub.windowBytes += frame.byteLength;
+  return true;
 }
 
 /** Broadcast an event to all SSE subscribers matching the event's pool/tags/session. */
@@ -122,13 +161,13 @@ function broadcastEvent(event: ObsEvent) {
   }
 }
 
-// Heartbeat every 15s
+// A heartbeat on every stream: it also finds a connection that has gone away, which is only seen when something is written to it.
 setInterval(() => {
   const ping = ": ping\n\n";
   for (const sub of subscribers.values()) {
     pushSSE(sub, ping);
   }
-}, 15_000);
+}, envInt(process.env.OBS_STREAM_HEARTBEAT_MS, 15_000));
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -218,7 +257,7 @@ function matchSessionResume(pathname: string): string | null {
 
 // ─── Main handler ───────────────────────────────────────────────────────────
 
-async function handle(req: Request): Promise<Response> {
+async function handle(req: Request, client = "unknown"): Promise<Response> {
   const url = new URL(req.url);
   const pathname = url.pathname;
   const method = req.method.toUpperCase();
@@ -507,20 +546,30 @@ async function handle(req: Request): Promise<Response> {
     const streamTag = url.searchParams.get("tag") ?? undefined;
     const streamSession = url.searchParams.get("session_id") ?? undefined;
 
-    let subId: number;
+    // Over a cap: refused with the fixed busy answer. A stream also holds one in-flight slot for its whole life.
+    const credential = credentialKey(req);
+    let mineCount = 0;
+    for (const sub of subscribers.values()) if (sub.credential === credential) mineCount++;
+    if (subscribers.size >= MAX_STREAMS || mineCount >= MAX_STREAMS_PER_TOKEN) return limitResponse(503);
+    const release = gate.enter(client);
+    if (!release) return limitResponse(503);
 
-    const stream = new ReadableStream({
+    let subId: number | undefined;
+
+    const stream = new ReadableStream<Uint8Array>({
       start(controller) {
-        subId = addSubscriber(controller, streamPool, streamTag, streamSession);
-
+        subId = addSubscriber(controller, credential, release, streamPool, streamTag, streamSession);
         // Initial hello
         const hello = JSON.stringify({ server: "pi-observability", version: VERSION });
-        controller.enqueue(new TextEncoder().encode(`retry: 5000\nevent: hello\ndata: ${hello}\n\n`));
+        pushSSE(subscribers.get(subId)!, `retry: 5000\nevent: hello\ndata: ${hello}\n\n`);
       },
       cancel() {
-        removeSubscriber(subId!);
+        if (subId !== undefined) { const sub = subscribers.get(subId); if (sub) sub.closed = true; removeSubscriber(subId); }
       },
     });
+
+    // A client that goes away frees its slot and its queue at once, not at the next write.
+    req.signal.addEventListener("abort", () => { const sub = subId === undefined ? undefined : subscribers.get(subId); if (sub) { sub.closed = true; removeSubscriber(sub.id); } }, { once: true });
 
     return new Response(stream, {
       headers: {
@@ -545,7 +594,7 @@ Bun.serve({
     const release = gate.enter(server.requestIP(req)?.address ?? "unknown");
     if (!release) return limitResponse(503);
     let r: Response;
-    try { r = await handle(req); } catch (err) { r = err instanceof LimitError ? limitResponse(err.status) : jsonResponse({ error: "internal error" }, 500); } finally { release(); }
+    try { r = await handle(req, server.requestIP(req)?.address ?? "unknown"); } catch (err) { r = err instanceof LimitError ? limitResponse(err.status) : jsonResponse({ error: "internal error" }, 500); } finally { release(); }
     try { r.headers.set("x-content-type-options", "nosniff"); } catch { /* a response whose headers are fixed already carries its own */ }
     return r;
   },
