@@ -147,11 +147,9 @@ function removeSubscriber(id: number) {
 }
 
 /**
- * Closes a stream with a clear closing frame. Nothing more is sent to it. Its slot is NOT given back here: the frames already
- * queued for it sit in the connection until the client reads them, so the slot is held until the socket has gone. The stream is
- * left open and given a short idle limit instead of being ended: a client that reads the closing frame is dropped when the limit
- * passes, one that never reads is dropped the same way, and either drop frees the slot (the abort and cancel handlers) and the memory.
- * Freeing the slot at once would let a client that never reads open a new stream each round while the old sockets stay open.
+ * Closes a stream with a clear closing frame and ends its response at once; nothing more is sent to it. The frames already queued
+ * for it are delivered first. Its slot is given back CLOSED_STREAM_IDLE_S seconds later, not at once: freeing it at once would let a
+ * client that never reads open a new stream every round while the old sockets (and their queued bytes) stay open.
  */
 const DEBUG_STREAM = process.env.OBS_DEBUG_STREAM === "1";
 /** Timestamped stderr line for the stream probe; silent unless OBS_DEBUG_STREAM=1. */
@@ -162,24 +160,15 @@ function closeSubscriber(sub: SSESubscriber, reason = "stream closed") {
   sub.closed = true;
   dbg(`sub ${sub.id} close decided: ${reason}; queued=${sub.controller.desiredSize === null ? "n/a" : STREAM_QUEUE_BYTES - sub.controller.desiredSize} windowBytes=${sub.windowBytes} idle_s=${CLOSED_STREAM_IDLE_S}`);
   try { sub.controller.enqueue(new TextEncoder().encode(`event: closed\ndata: ${JSON.stringify({ reason })}\n\n`)); } catch { removeSubscriber(sub.id); return; }
-  try { if (sub.req && httpServer) httpServer.timeout(sub.req, CLOSED_STREAM_IDLE_S); dbg(`sub ${sub.id} closing frame queued; httpServer.timeout(${CLOSED_STREAM_IDLE_S}s) set`); } catch (e) { dbg(`sub ${sub.id} httpServer.timeout threw: ${e}`); removeSubscriber(sub.id); return; }
-  // The server ends the response itself once the idle limit has passed, so a stream is closed on the server's own clock and not only on the
-  // runtime's per-request idle timer (which did not drop a read-to-the-end stream on a fast machine). A client that goes before this still
-  // frees the slot at once (the abort and cancel handlers); one that is still there is ended here and its slot is given back ten seconds on.
-  const ender = setTimeout(() => {
-    // OBS_DEBUG_STREAM_END picks another way to end the response, for the probe on a machine where close() alone was seen not to end it.
-    const how = DEBUG_STREAM ? process.env.OBS_DEBUG_STREAM_END ?? "close" : "close";
-    try {
-      if (how === "error") sub.controller.error(new Error("stream closed"));
-      else sub.controller.close();
-      dbg(`sub ${sub.id} controller.${how === "error" ? "error" : "close"}() ran`);
-    } catch (e) { dbg(`sub ${sub.id} controller.${how}() threw: ${e}`); }
-    if (how === "timeout1" || how === "all") { try { if (sub.req && httpServer) httpServer.timeout(sub.req, 1); dbg(`sub ${sub.id} httpServer.timeout(1s) set again`); } catch (e) { dbg(`sub ${sub.id} timeout threw ${e}`); } }
-    if (how === "all") { const e2 = setTimeout(() => { try { sub.controller.error(new Error("stream closed")); dbg(`sub ${sub.id} controller.error() ran after close`); } catch (e) { dbg(`sub ${sub.id} error after close threw: ${e}`); } }, 1500); (e2 as any).unref?.(); }
-  }, CLOSED_STREAM_IDLE_S * 1000);
-  (ender as any).unref?.();
-  // Insurance: whatever happens to the connection, the slot is not held for ever.
-  const t = setTimeout(() => removeSubscriber(sub.id), (CLOSED_STREAM_IDLE_S + 10) * 1000);
+  // The response is ended in the same breath as the closing frame. It cannot wait for a timer: on Bun 1.3.14 a close() or error() that comes
+  // after the client has drained everything already sent is never written, and the connection then stays open for ever (seen on an idle
+  // 20-core machine, 5 of 5 runs; a close() before the client drains is written when it does). Frames queued before this are still
+  // delivered first. Ending the stream makes the runtime stop reporting the client's going, so the slot cannot follow the socket: it is
+  // held for CLOSED_STREAM_IDLE_S seconds, which still stops a client that never reads from opening a new stream every round, and the
+  // runtime's per-request idle timer is set to the same limit for a client that never reads the rest.
+  try { sub.controller.close(); dbg(`sub ${sub.id} closing frame queued and controller.close() ran`); } catch (e) { dbg(`sub ${sub.id} controller.close() threw: ${e}`); }
+  try { if (sub.req && httpServer) httpServer.timeout(sub.req, CLOSED_STREAM_IDLE_S); } catch { removeSubscriber(sub.id); return; }
+  const t = setTimeout(() => removeSubscriber(sub.id), CLOSED_STREAM_IDLE_S * 1000);
   (t as any).unref?.();
 }
 

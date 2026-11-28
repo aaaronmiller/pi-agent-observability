@@ -84,3 +84,5 @@ bun test   # from the repository root
 ```
 
 The tests start `bun` as a child process, so `bun` must be on `PATH`. Every test that starts a server or a process sets its own timeout, no test asserts a median or a wall-clock rate, and tests that need a server use a random loopback port and stop it by its handle. Known gap: the stream idle close does not work on the current Bun (held row H-51); its live test, `tests/stream-idle-live.test.ts`, is declared `test.failing` and will fail, as a cue to make it a plain test, on the day the server closes a stalled reader.
+
+A stream closed for not keeping up gets its closing frame and its response is ended in the same moment (on Bun 1.3.14 a later `close()` is not written once the client has drained what was sent). Its slot is held for `OBS_CLOSED_STREAM_IDLE_S` seconds (default 3) and then given back, so a client that never reads cannot open a new stream every round.
