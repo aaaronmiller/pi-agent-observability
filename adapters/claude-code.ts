@@ -29,6 +29,8 @@ import { ObsClient, type SessionInfo } from "./shared/obs-client.ts";
 import { sessionClassOf } from "./shared/envelope-form.ts";
 
 const RESULT_TEXT_MAX = 2000;
+/** A hook never waits longer than this for the store: the send is best effort and what is not taken stays in the buffer for the next hook (review 4, finding 2). */
+const SEND_DEADLINE_MS = 30;
 const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
 
 interface TranscriptTail {
@@ -116,7 +118,7 @@ async function main() {
       });
   }
 
-  await client.drain();
+  await client.drain(SEND_DEADLINE_MS);
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -214,7 +216,11 @@ async function readAllStdin(): Promise<string> {
   }
 }
 
-main().catch((err) => {
-  console.error(`[obs-claude-code] ${err?.message ?? err}`);
-  process.exit(0);
-});
+const startedAt = performance.now();
+main()
+  .catch((err) => console.error(`[obs-claude-code] ${err?.message ?? err}`))
+  .finally(() => {
+    // Set OBS_HOOK_TIMING=1 to see how long the hook's own work took (from the start of main to its end, not the runtime's start-up).
+    if (process.env.OBS_HOOK_TIMING === "1") console.error(`[obs-claude-code] main took ${(performance.now() - startedAt).toFixed(1)} ms`);
+    process.exit(0);
+  });
