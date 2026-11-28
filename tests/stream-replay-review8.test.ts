@@ -89,3 +89,39 @@ test("finding 1: a live event larger than the stream budget is also told as a sk
   expect(sk, "skipped frame arrived").toBeDefined();
   expect(Number(sk!.id)).toBeGreaterThan(0);
 }, 30000);
+
+test("finding 2: with ?tag= the tag is matched in the store, so untagged rows between the last id and the next tagged one do not end the replay", async () => {
+  const s = await start({ OBS_REPLAY_MAX_EVENTS: "50" });
+  const first = await s.post("s-f2", 1, { tags: ["wanted"] });
+  await s.post("s-f2", 100);
+  const later = await s.post("s-f2", 3, { tags: ["wanted"] });
+  const one = await s.read("?session_id=s-f2&tag=wanted", { "last-event-id": "0" }, (f) => evIds(f).length >= 4, 4000);
+  expect(evIds(one)).toEqual([...first, ...later]);
+  const after = one.filter((f) => f.event === "event")[0].id!;
+  const two = await s.read("?session_id=s-f2&tag=wanted", { "last-event-id": after }, (f) => evIds(f).length >= 3, 4000);
+  expect(evIds(two)).toEqual(later);
+}, 30000);
+
+test("finding 2 (M25): a tag that no stored event carries replays nothing, and an event carrying other tags is not replayed", async () => {
+  const s = await start({});
+  await s.post("s-f2b", 2, { tags: ["other"] });
+  const fs = await s.read("?session_id=s-f2b&tag=wanted", { "last-event-id": "0" }, () => false, 1000);
+  expect(evIds(fs)).toEqual([]);
+  const all = await s.read("?session_id=s-f2b&tag=other", { "last-event-id": "0" }, (f) => evIds(f).length >= 2, 3000);
+  expect(evIds(all).length).toBe(2);
+}, 30000);
+
+test("M21/M26: with OBS_REPLAY_MAX_EVENTS set, a replay longer than it is cut with a closing frame, never silently, and the last id carries on", async () => {
+  const s = await start({ OBS_REPLAY_MAX_EVENTS: "5" });
+  const all = await s.post("s-m21", 12);
+  let last = "0"; const got: string[] = []; let cuts = 0;
+  for (let round = 0; round < 6 && got.length < all.length; round++) {
+    const fs = await s.read("?session_id=s-m21", { "last-event-id": last }, (f) => closed(f), 3000);
+    const evs = fs.filter((f) => f.event === "event");
+    expect(evs.length, "exactly the cap per round, not one fewer or one more").toBe(Math.min(5, all.length - got.length));
+    if (closed(fs)) cuts++;
+    for (const f of evs) { got.push(JSON.parse(f.data!).event_id); last = f.id!; }
+  }
+  expect(got).toEqual(all);
+  expect(cuts, "rounds that were cut said so").toBe(2);
+}, 30000);

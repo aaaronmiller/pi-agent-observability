@@ -146,6 +146,7 @@ const replayQuery = db.query(`
   SELECT rowid AS rid, event_id, session_id, seq, ts, type, pool, tags_json, payload_json, provider, model
   FROM events
   WHERE rowid > $last AND ($pool IS NULL OR pool = $pool) AND ($session IS NULL OR session_id = $session)
+    AND ($tag IS NULL OR EXISTS (SELECT 1 FROM json_each(tags_json) WHERE value = $tag))
   ORDER BY rowid ASC
   LIMIT $limit`);
 
@@ -162,9 +163,9 @@ function parseLastEventId(raw: string | null): number | null {
  * with the last id it received, carries on from there.
  */
 function replayTo(sub: SSESubscriber, lastId: number) {
-  const rows = replayQuery.all({ $last: lastId, $pool: sub.pool ?? null, $session: sub.session_id ?? null, $limit: REPLAY_MAX_EVENTS + 1 } as any) as any[];
+  const rows = replayQuery.all({ $last: lastId, $pool: sub.pool ?? null, $session: sub.session_id ?? null, $tag: sub.tag ?? null, $limit: REPLAY_MAX_EVENTS + 1 } as any) as any[];
   runReplay({
-    rows: rows.filter((row) => !sub.tag || (rowToEvent(row).tags ?? []).includes(sub.tag)),
+    rows,
     maxEvents: REPLAY_MAX_EVENTS,
     queueBytes: STREAM_QUEUE_BYTES,
     frameOf: (row) => `id: ${row.rid}\nevent: event\ndata: ${JSON.stringify(rowToEvent(row))}\n\n`,
