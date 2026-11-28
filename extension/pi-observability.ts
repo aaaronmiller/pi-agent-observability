@@ -176,6 +176,14 @@ class EventQueue {
   private isFlushing = false;
   private consecutiveFailures = 0;
   private getNextSeq: () => number;
+  // How many captures wait in the buffer, kept in memory so an emit never rereads the file. It is exact after every
+  // flush (the flush counts the file, off the emit path) and a close estimate between flushes.
+  private pending = 0;
+  // After this many failures in a row the queue stops trying until the circuit time has passed.
+  private circuitOpenUntil = 0;
+  private readonly sendTimeoutMs = positiveMs(process.env.OBS_SEND_TIMEOUT_MS, 5000);
+  private readonly circuitMs = positiveMs(process.env.OBS_CIRCUIT_MS, 30_000);
+  private static readonly CIRCUIT_AFTER = 3;
 
   constructor(
     private serverUrl: string,
@@ -193,31 +201,41 @@ class EventQueue {
         machine_id: l.machine_id, session_id: l.session_id || undefined, occurred_at: l.recorded_at, kind: "risk", name: "capture.loss", payload: { ...l },
       }),
     });
+    try { this.pending = this.buffer.count(); } catch { this.pending = 0; } // once, at start
   }
 
   public push(event: any) {
     // Written to the capture buffer (an owner-only file) and never waits on the store; a full buffer
-    // drops its oldest captures and records each loss (REQ-146).
+    // drops its oldest captures and records each loss (REQ-146). Nothing here reads the buffer back or waits on the network.
     this.buffer.append(toEnvelopeForm({ ...event, session_class: event.session_class ?? sessionClassOf(undefined) }, "pi"));
-    if (this.buffer.count() >= 50) void this.flush();
-    else this.scheduleFlush();
+    this.pending++;
+    this.scheduleFlush(this.pending >= 50 ? 0 : undefined);
   }
 
-  private scheduleFlush() {
+  private circuitOpen(): boolean { return Date.now() < this.circuitOpenUntil; }
+
+  private scheduleFlush(delayMs?: number) {
     if (this.flushTimer) return;
+    let wait = delayMs ?? this.backoffMs;
+    if (this.circuitOpen()) wait = Math.max(wait, this.circuitOpenUntil - Date.now());
     this.flushTimer = setTimeout(() => {
       this.flushTimer = null;
       void this.flush();
-    }, this.backoffMs);
+    }, wait);
+    (this.flushTimer as any).unref?.();
   }
 
-  public async flush() {
-    if (this.isFlushing || this.buffer.count() === 0) return;
+  /** Sends one batch, never throws. `force` ignores an open circuit (the last try at shutdown). */
+  public async flush(force = false) {
+    if (this.isFlushing) return;
+    if (!force && this.circuitOpen()) { this.scheduleFlush(); return; }
     this.isFlushing = true;
-
-    const batch = this.buffer.peek(50);
-
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.sendTimeoutMs);
+    let batch: Record<string, any>[] = [];
     try {
+      batch = this.buffer.peek(50);
+      if (batch.length === 0) { this.pending = 0; return; }
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
       };
@@ -229,6 +247,7 @@ class EventQueue {
         method: "POST",
         headers,
         body: JSON.stringify(batch),
+        signal: controller.signal,
       });
 
       if (!response.ok) {
@@ -237,17 +256,19 @@ class EventQueue {
 
       // The store took them: only now do they leave the buffer
       this.buffer.ack(batch);
+      this.pending = Math.max(0, this.pending - batch.length);
       this.consecutiveFailures = 0;
       this.backoffMs = 250;
+      this.circuitOpenUntil = 0;
     } catch (err) {
       this.consecutiveFailures++;
-      this.onPostFailed(err);
+      try { this.onPostFailed(controller.signal.aborted ? new Error("send timed out") : err); } catch { /* the log is best effort */ }
       this.backoffMs = Math.min(this.backoffMs * 2, this.maxBackoffMs);
+      if (this.consecutiveFailures >= EventQueue.CIRCUIT_AFTER) this.circuitOpenUntil = Date.now() + this.circuitMs;
     } finally {
+      clearTimeout(timer);
       this.isFlushing = false;
-      if (this.buffer.count() > 0) {
-        this.scheduleFlush();
-      }
+      if (this.pending > 0) this.scheduleFlush();
     }
   }
 
@@ -256,10 +277,15 @@ class EventQueue {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
     }
-    if (this.buffer.count() > 0) {
-      await this.flush();
+    if (this.pending > 0) {
+      await this.flush(true);
     }
   }
+}
+
+function positiveMs(raw: string | undefined, dflt: number): number {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : dflt;
 }
 
 // ━━ Default Export (Extension Entry) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

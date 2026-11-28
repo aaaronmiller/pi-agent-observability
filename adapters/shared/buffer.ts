@@ -94,7 +94,24 @@ export class CaptureBuffer {
   }
 
   count(): number { return this.locked(() => this.lines().length); }
-  peek(n: number): Record<string, any>[] { return this.locked(() => this.lines().slice(0, n).map((l) => JSON.parse(l))); }
+  /** The first n whole records, parsing no more lines than that. */
+  peek(n: number): Record<string, any>[] {
+    return this.locked(() => {
+      const text = readOwnerFile(this.path);
+      if (text === null) return [];
+      const out: Record<string, any>[] = [];
+      let from = 0;
+      while (out.length < n && from < text.length) {
+        let to = text.indexOf("\n", from);
+        if (to < 0) to = text.length;
+        const line = text.slice(from, to);
+        from = to + 1;
+        if (!line) continue;
+        try { out.push(JSON.parse(line)); } catch { /* a torn record is skipped */ }
+      }
+      return out;
+    });
+  }
 
   /** Removes exactly the events the store has taken, by identity. */
   ack(sent: Record<string, any>[]): void {
