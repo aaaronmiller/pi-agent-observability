@@ -82,6 +82,7 @@ interface SSESubscriber {
   windowBytes: number;
   windowStart: number;
   closed: boolean;
+  req?: Request;
   controller: ReadableStreamDefaultController<Uint8Array>;
   pool?: string;
   tag?: string;
@@ -93,6 +94,9 @@ const subscribers = new Map<number, SSESubscriber>();
 
 // Caps on streams: in total and for one credential; a queue per stream that is bounded in bytes.
 const envInt = (v: string | undefined, d: number) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? Math.floor(x) : d; };
+/** How long a stream closed for not keeping up may sit idle before the server drops its connection, and so gives back its slot and the memory behind it. */
+const CLOSED_STREAM_IDLE_S = envInt(process.env.OBS_CLOSED_STREAM_IDLE_S, 3);
+let httpServer: { timeout(req: Request, seconds: number): void } | null = null;
 const MAX_STREAMS = envInt(process.env.OBS_MAX_STREAMS, 32);
 const MAX_STREAMS_PER_TOKEN = envInt(process.env.OBS_MAX_STREAMS_PER_TOKEN, 8);
 // The server hands a stream's bytes to the runtime's own send buffer, which it does not let us measure or bound, so the
@@ -114,9 +118,10 @@ function addSubscriber(
   pool?: string,
   tag?: string,
   session_id?: string,
+  req?: Request,
 ): number {
   const id = nextSubId++;
-  subscribers.set(id, { id, controller, credential, release, windowBytes: 0, windowStart: Date.now(), closed: false, pool, tag, session_id });
+  subscribers.set(id, { id, controller, credential, release, windowBytes: 0, windowStart: Date.now(), closed: false, req, pool, tag, session_id });
   return id;
 }
 
@@ -128,13 +133,21 @@ function removeSubscriber(id: number) {
   try { sub.release?.(); } catch { /* released already */ }
 }
 
-/** Closes a stream with a clear closing frame and frees its slot. Nothing more is sent to it. */
+/**
+ * Closes a stream with a clear closing frame. Nothing more is sent to it. Its slot is NOT given back here: the frames already
+ * queued for it sit in the connection until the client reads them, so the slot is held until the socket has gone. The stream is
+ * left open and given a short idle limit instead of being ended: a client that reads the closing frame is dropped when the limit
+ * passes, one that never reads is dropped the same way, and either drop frees the slot (the abort and cancel handlers) and the memory.
+ * Freeing the slot at once would let a client that never reads open a new stream each round while the old sockets stay open.
+ */
 function closeSubscriber(sub: SSESubscriber, reason = "stream closed") {
   if (sub.closed) return;
   sub.closed = true;
-  removeSubscriber(sub.id);
-  try { sub.controller.enqueue(new TextEncoder().encode(`event: closed\ndata: ${JSON.stringify({ reason })}\n\n`)); } catch { /* gone already */ }
-  try { sub.controller.close(); } catch { /* closed already */ }
+  try { sub.controller.enqueue(new TextEncoder().encode(`event: closed\ndata: ${JSON.stringify({ reason })}\n\n`)); } catch { removeSubscriber(sub.id); return; }
+  try { if (sub.req && httpServer) httpServer.timeout(sub.req, CLOSED_STREAM_IDLE_S); } catch { removeSubscriber(sub.id); return; }
+  // Insurance: whatever happens to the connection, the slot is not held for ever.
+  const t = setTimeout(() => removeSubscriber(sub.id), (CLOSED_STREAM_IDLE_S + 10) * 1000);
+  (t as any).unref?.();
 }
 
 /** Gives one subscriber an SSE-formatted frame, within its byte budget for the window. Returns false when the stream is closed. */
@@ -565,7 +578,7 @@ async function handle(req: Request, client = "unknown"): Promise<Response> {
 
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
-        subId = addSubscriber(controller, credential, release, streamPool, streamTag, streamSession);
+        subId = addSubscriber(controller, credential, release, streamPool, streamTag, streamSession, req);
         // Initial hello
         const hello = JSON.stringify({ server: "pi-observability", version: VERSION });
         pushSSE(subscribers.get(subId)!, `retry: 5000\nevent: hello\ndata: ${hello}\n\n`);
@@ -593,7 +606,7 @@ async function handle(req: Request, client = "unknown"): Promise<Response> {
 
 // ─── Boot ───────────────────────────────────────────────────────────────────
 
-Bun.serve({
+httpServer = Bun.serve({
   port: PORT,
   hostname: HOST,
   idleTimeout: 30,
