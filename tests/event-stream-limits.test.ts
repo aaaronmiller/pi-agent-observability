@@ -15,7 +15,7 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "obs-streams-"));
   port = freePort();
   const env = testEnv(dir, { OBS_PORT: String(port), OBS_HOST: "127.0.0.1", OBS_AUTH_TOKEN: TOKEN, OBS_AUTH_TOKEN_READ_ONLY: OTHER, OBS_STREAM_HEARTBEAT_MS: "400", OBS_MAX_STREAMS: "5", OBS_MAX_STREAMS_PER_TOKEN: "3", OBS_STREAM_QUEUE_BYTES: "262144", OBS_MAX_IN_FLIGHT: "8", OBS_MAX_IN_FLIGHT_PER_CLIENT: "5" });
-  proc = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "apps/observability/server.ts")], { stdout: "ignore", stderr: "ignore", env });
+  proc = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "apps/observability/server.ts")], { stdout: "ignore", stderr: process.env.OBS_DEBUG_STREAM === "1" ? "inherit" : "ignore", env: { ...env, ...(process.env.OBS_DEBUG_STREAM === "1" ? { OBS_DEBUG_STREAM: "1" } : {}) } });
   base = `http://127.0.0.1:${port}`;
   await until(async () => (await fetch(`${base}/health`)).ok);
 }, 30000);
@@ -40,7 +40,10 @@ function openStream(token: string): { s: Socket; head: Promise<number>; received
   let resolveHead: (n: number) => void; const head = new Promise<number>((r) => { resolveHead = r; });
   const ended = new Promise<boolean>((r) => { s.on("end", () => r(true)); s.on("close", () => r(true)); s.on("error", () => r(true)); });
   s.pause();
-  s.on("data", (d) => { bytes += d.length; all += d.toString(); if (!got) { got = d.toString(); resolveHead(Number(/^HTTP\/1\.1 (\d+)/.exec(got)?.[1] ?? 0)); } });
+  const dbg = (m: string) => { if (process.env.OBS_DEBUG_STREAM === "1") console.error(`[stream-debug ${new Date().toISOString()}] client: ${m}`); };
+  s.on("end", () => dbg(`socket end; received=${bytes}`)); s.on("close", () => dbg(`socket close; received=${bytes}`)); s.on("error", (e) => dbg(`socket error ${e}; received=${bytes}`));
+  let sawClosed = false;
+  s.on("data", (d) => { bytes += d.length; all += d.toString(); if (!sawClosed && all.includes("event: closed")) { sawClosed = true; dbg(`closing frame arrived; received=${bytes}`); } if (!got) { got = d.toString(); resolveHead(Number(/^HTTP\/1\.1 (\d+)/.exec(got)?.[1] ?? 0)); } });
   s.write(`GET /events/stream HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nAuthorization: Bearer ${token}\r\nConnection: close\r\n\r\n`);
   s.resume(); // read the first answer, then stop reading
   setTimeout(() => s.pause(), 300);
@@ -119,8 +122,12 @@ test("a stream given more than its budget is closed with a clear frame and nothi
   const slow = await openOk(TOKEN); // never reads after its first answer
   const N = 300; // about 9 MB broadcast: far more than the stream's budget
   for (let i = 1; i <= N; i++) { const r = await post(i); await r.body?.cancel(); }
+  const t0 = Date.now(); const probe = process.env.OBS_DEBUG_STREAM === "1" ? setInterval(() => console.error(`[stream-debug ${new Date().toISOString()}] client: +${Date.now() - t0}ms received=${slow.received()} destroyed=${slow.s.destroyed} readable=${slow.s.readable}`), 500) : null;
+  if (process.env.OBS_DEBUG_STREAM === "1") console.error(`[stream-debug ${new Date().toISOString()}] client: resume (received=${slow.received()})`);
   slow.resume();
-  expect(await Promise.race([slow.ended, Bun.sleep(30_000).then(() => false)])).toBe(true); // closed by the server (after its 3 s idle limit)
+  const endedFirst = await Promise.race([slow.ended, Bun.sleep(30_000).then(() => false)]);
+  if (probe) clearInterval(probe);
+  expect(endedFirst).toBe(true); // closed by the server (after its 3 s idle limit)
   expect(slow.received()).toBeLessThan(600_000);        // got the budget, not the 9 MB
   expect(slow.text()).toContain("event: closed");        // and was told why
   await allSlotsFree();

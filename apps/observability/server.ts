@@ -142,6 +142,7 @@ function removeSubscriber(id: number) {
   const sub = subscribers.get(id);
   if (!sub) return;
   subscribers.delete(id);
+  dbg(`sub ${id} removed, slot released`);
   try { sub.release?.(); } catch { /* released already */ }
 }
 
@@ -152,15 +153,20 @@ function removeSubscriber(id: number) {
  * passes, one that never reads is dropped the same way, and either drop frees the slot (the abort and cancel handlers) and the memory.
  * Freeing the slot at once would let a client that never reads open a new stream each round while the old sockets stay open.
  */
+const DEBUG_STREAM = process.env.OBS_DEBUG_STREAM === "1";
+/** Timestamped stderr line for the stream probe; silent unless OBS_DEBUG_STREAM=1. */
+const dbg = (msg: string) => { if (DEBUG_STREAM) console.error(`[stream-debug ${new Date().toISOString()}] server: ${msg}`); };
+
 function closeSubscriber(sub: SSESubscriber, reason = "stream closed") {
   if (sub.closed) return;
   sub.closed = true;
+  dbg(`sub ${sub.id} close decided: ${reason}; queued=${sub.controller.desiredSize === null ? "n/a" : STREAM_QUEUE_BYTES - sub.controller.desiredSize} windowBytes=${sub.windowBytes} idle_s=${CLOSED_STREAM_IDLE_S}`);
   try { sub.controller.enqueue(new TextEncoder().encode(`event: closed\ndata: ${JSON.stringify({ reason })}\n\n`)); } catch { removeSubscriber(sub.id); return; }
-  try { if (sub.req && httpServer) httpServer.timeout(sub.req, CLOSED_STREAM_IDLE_S); } catch { removeSubscriber(sub.id); return; }
+  try { if (sub.req && httpServer) httpServer.timeout(sub.req, CLOSED_STREAM_IDLE_S); dbg(`sub ${sub.id} closing frame queued; httpServer.timeout(${CLOSED_STREAM_IDLE_S}s) set`); } catch (e) { dbg(`sub ${sub.id} httpServer.timeout threw: ${e}`); removeSubscriber(sub.id); return; }
   // The server ends the response itself once the idle limit has passed, so a stream is closed on the server's own clock and not only on the
   // runtime's per-request idle timer (which did not drop a read-to-the-end stream on a fast machine). A client that goes before this still
   // frees the slot at once (the abort and cancel handlers); one that is still there is ended here and its slot is given back ten seconds on.
-  const ender = setTimeout(() => { try { sub.controller.close(); } catch { /* already closed */ } }, CLOSED_STREAM_IDLE_S * 1000);
+  const ender = setTimeout(() => { try { sub.controller.close(); dbg(`sub ${sub.id} controller.close() ran`); } catch (e) { dbg(`sub ${sub.id} controller.close() threw: ${e}`); } }, CLOSED_STREAM_IDLE_S * 1000);
   (ender as any).unref?.();
   // Insurance: whatever happens to the connection, the slot is not held for ever.
   const t = setTimeout(() => removeSubscriber(sub.id), (CLOSED_STREAM_IDLE_S + 10) * 1000);
