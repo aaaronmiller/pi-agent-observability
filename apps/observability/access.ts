@@ -48,7 +48,11 @@ export function originAllowed(req: Request): boolean {
     const cookieOnly = /(?:^|;\s*)obs_session=/.test(req.headers.get("cookie") ?? "") && !/^Bearer /.test(req.headers.get("authorization") ?? "");
     return !cookieOnly;
   }
-  try { return new URL(origin).host === (req.headers.get("host") ?? ""); } catch { return false; }
+  try {
+    const o = new URL(origin);
+    // Scheme, host and port must all match the request's own.
+    return o.protocol === new URL(req.url).protocol && o.host === (req.headers.get("host") ?? "");
+  } catch { return false; }
 }
 
 /** When bound to loopback, the Host header must be a loopback name (a rebinding name is refused). */
@@ -64,8 +68,19 @@ const safeEqual = (a: string, b: string) => {
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
-export function createAccess(o: { token: string | null; loopbackOnly?: boolean; readOnlyTokens?: string[] }) {
-  const sessions = new Set<string>();
+export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+export function createAccess(o: { token: string | null; loopbackOnly?: boolean; readOnlyTokens?: string[]; sessionTtlMs?: number; now?: () => number }) {
+  const now = o.now ?? (() => Date.now());
+  const ttl = o.sessionTtlMs && o.sessionTtlMs > 0 ? o.sessionTtlMs : SESSION_TTL_MS;
+  const sessions = new Map<string, number>(); // session id to the time it ends
+  const live = (sid: string | null): boolean => {
+    if (!sid) return false;
+    const end = sessions.get(sid);
+    if (end === undefined) return false;
+    if (now() >= end) { sessions.delete(sid); return false; }
+    return true;
+  };
   // A read-only credential may read and never write; one shorter than the minimum is ignored.
   const readOnly = (o.readOnlyTokens ?? []).filter((t) => t.length >= MIN_TOKEN_LENGTH && t !== o.token);
   const level = (req: Request): "full" | "read" | null => {
@@ -73,7 +88,7 @@ export function createAccess(o: { token: string | null; loopbackOnly?: boolean; 
     if (b && o.token && safeEqual(b, o.token)) return "full";
     if (b && readOnly.some((t) => safeEqual(b, t))) return "read";
     const c = /(?:^|;\s*)obs_session=([A-Za-z0-9_-]+)/.exec(req.headers.get("cookie") ?? "")?.[1] ?? null;
-    return c && sessions.has(c) ? "full" : null;
+    return live(c) ? "full" : null;
   };
   const bearer = (req: Request) => /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? null;
   const cookie = (req: Request) => /(?:^|;\s*)obs_session=([A-Za-z0-9_-]+)/.exec(req.headers.get("cookie") ?? "")?.[1] ?? null;
@@ -91,10 +106,17 @@ export function createAccess(o: { token: string | null; loopbackOnly?: boolean; 
     login(req: Request): Response {
       const b = bearer(req);
       if (!o.token || !b || !safeEqual(b, o.token)) return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers: { "content-type": "application/json" } });
-      if (sessions.size >= MAX_SESSIONS) sessions.delete(sessions.values().next().value as string);
+      for (const [k, end] of sessions) if (now() >= end) sessions.delete(k);
+      if (sessions.size >= MAX_SESSIONS) sessions.delete(sessions.keys().next().value as string);
       const sid = randomBytes(24).toString("base64url");
-      sessions.add(sid);
-      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json", "set-cookie": `obs_session=${sid}; HttpOnly; SameSite=Strict; Path=/` } });
+      sessions.set(sid, now() + ttl);
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json", "set-cookie": `obs_session=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(ttl / 1000)}` } });
+    },
+    /** Ends the session the request carries, and tells the browser to drop the cookie. */
+    logout(req: Request): Response {
+      const sid = cookie(req);
+      if (sid) sessions.delete(sid);
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json", "set-cookie": "obs_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0" } });
     },
     originOk(req: Request): boolean { return originAllowed(req); },
     hostOk(req: Request): boolean { return hostAllowed(req, !!o.loopbackOnly); },

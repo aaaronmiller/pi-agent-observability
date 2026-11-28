@@ -266,6 +266,7 @@ async function handle(req: Request, client = "unknown"): Promise<Response> {
   const pathname = url.pathname;
   const method = req.method.toUpperCase();
 
+  if (!req.headers.get("host")) return jsonResponse({ error: "a Host header is required" }, 400);
   if (!access.hostOk(req)) return jsonResponse({ error: "host not allowed" }, 403);
   if (!access.originOk(req)) return jsonResponse({ error: "cross-origin requests are refused" }, 403);
 
@@ -273,6 +274,7 @@ async function handle(req: Request, client = "unknown"): Promise<Response> {
   if (method === "OPTIONS") return access.preflight();
 
   // Login: a bearer header once, then a session cookie. GET answers whether this browser is signed in.
+  if (pathname === "/logout" && method === "POST") return access.logout(req);
   if (pathname === "/login") {
     if (method === "POST") return access.login(req);
     return access.check(req).ok ? jsonResponse({ ok: true }) : jsonResponse({ error: "unauthorized" }, 401);

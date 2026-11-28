@@ -54,6 +54,7 @@ export function createViewsServer(o: { eventsUrl: string; loopbackOnly?: boolean
   async function handle(req: Request): Promise<Response> {
       const url = new URL(req.url);
       const refuse = (why: string) => new Response(JSON.stringify({ error: why }), { status: 403, headers: { "content-type": "application/json" } });
+      if (!req.headers.get("host")) return new Response(JSON.stringify({ error: "a Host header is required" }), { status: 400, headers: { "content-type": "application/json" } });
       if (!hostAllowed(req, loopbackOnly)) return refuse("host not allowed");
       if (!originAllowed(req)) return refuse("cross-origin requests are refused");
       if (req.method === "GET" && (url.pathname === "/" || /\.[a-z]+$/.test(url.pathname))) {

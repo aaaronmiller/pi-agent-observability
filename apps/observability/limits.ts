@@ -3,10 +3,10 @@
  * and a chunked body are both checked), a deadline for the whole body, and caps on requests in flight in
  * total and per client. Refusals carry a fixed message and never echo the request.
  */
-export const FIXED_MESSAGE: Record<number, string> = { 408: "request timed out", 413: "request too large", 503: "server busy" };
+export const FIXED_MESSAGE: Record<number, string> = { 408: "request timed out", 413: "request too large", 415: "content encoding is not supported: send the body uncompressed", 503: "server busy" };
 
 export class LimitError extends Error {
-  constructor(readonly status: 408 | 413 | 503) { super(FIXED_MESSAGE[status]); }
+  constructor(readonly status: 408 | 413 | 415 | 503) { super(FIXED_MESSAGE[status]); }
 }
 
 export type Limits = { maxBytes: number; bodyDeadlineMs: number; maxInFlight: number; maxInFlightPerClient: number };
@@ -23,6 +23,8 @@ export function limitsFromEnv(env: Record<string, string | undefined>, maxBytes:
 
 /** Reads a request body, refusing at once when the declared length is over the limit and as soon as the streamed bytes pass it. */
 export async function readBodyLimited(req: Request, limits: Pick<Limits, "maxBytes" | "bodyDeadlineMs">): Promise<Uint8Array> {
+  const enc = (req.headers.get("content-encoding") ?? "").trim().toLowerCase();
+  if (enc !== "" && enc !== "identity") throw new LimitError(415); // a compressed body could expand past the byte limit; it is refused, not unpacked
   const declared = req.headers.get("content-length");
   if (declared !== null && Number(declared) > limits.maxBytes) throw new LimitError(413);
   if (!req.body) return new Uint8Array(0);
@@ -70,6 +72,6 @@ export function createGate(limits: Pick<Limits, "maxInFlight" | "maxInFlightPerC
   };
 }
 
-export function limitResponse(status: 408 | 413 | 503): Response {
+export function limitResponse(status: 408 | 413 | 415 | 503): Response {
   return new Response(JSON.stringify({ error: FIXED_MESSAGE[status] }), { status, headers: { "content-type": "application/json", "x-content-type-options": "nosniff", connection: "close" } });
 }

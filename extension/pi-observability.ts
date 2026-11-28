@@ -6,6 +6,7 @@ import { SeqSource } from "../adapters/shared/producer-state.ts";
 import { machineIdOrUnavailable } from "../adapters/shared/machine-id.ts";
 import { toEnvelopeForm, sessionClassOf } from "../adapters/shared/envelope-form.ts";
 import { readFileNoFollow } from "../adapters/shared/safe-fs.ts";
+import { envFromFile } from "../adapters/shared/env-file.ts";
 import { loopbackIntake } from "../adapters/shared/loopback.ts";
 import { redactValue, redactText } from "../adapters/shared/redact.ts";
 import { CaptureBuffer } from "../adapters/shared/buffer.ts";
@@ -49,17 +50,7 @@ function loadEnv(cwd: string) {
       try {
         const content = readFileNoFollow(envPath);
         if (content === null) continue;
-        for (const line of content.split("\n")) {
-          const trimmed = line.trim();
-          if (!trimmed || trimmed.startsWith("#")) continue;
-          const eqIdx = trimmed.indexOf("=");
-          if (eqIdx <= 0) continue;
-          const key = trimmed.slice(0, eqIdx).trim();
-          if (!key.startsWith("OBS_")) continue; // a working-folder file may set this extension's own names only
-          let val = trimmed.slice(eqIdx + 1).trim();
-          if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-            val = val.slice(1, -1);
-          }
+        for (const [key, val] of envFromFile(content)) {
           // Don't overwrite vars already set by the shell (avoid stale-.env footgun)
           if (process.env[key] === undefined) process.env[key] = val;
         }
@@ -298,7 +289,7 @@ export default function (pi: ExtensionAPI) {
     default: undefined,
   });
   pi.registerFlag("obs-token", {
-    description: "Bearer token for authenticating with the observability server",
+    description: "Bearer token for the observability server (visible in the process list; prefer env OBS_AUTH_TOKEN)",
     type: "string",
     default: undefined,
   });
@@ -369,7 +360,12 @@ export default function (pi: ExtensionAPI) {
       return;
     }
     const serverUrl = target.url;
-    const token = (pi.getFlag("obs-token") as string) || process.env.OBS_AUTH_TOKEN || "";
+    const flagToken = pi.getFlag("obs-token") as string | undefined;
+    if (flagToken) {
+      // A command-line argument is visible to every user of the machine (process list). The flag still works; the warning names the safer route and never repeats the value.
+      try { ctx.ui?.notify?.("pi-observability: --obs-token puts the token in the process list where other users can read it; set OBS_AUTH_TOKEN in the environment instead.", "warning"); } catch { /* no UI */ }
+    }
+    const token = flagToken || process.env.OBS_AUTH_TOKEN || "";
     const pool = (pi.getFlag("o-pool") as string) || process.env.OBS_POOL || "default";
     const name = (pi.getFlag("o-name") as string) || process.env.OBS_NAME || undefined;
 

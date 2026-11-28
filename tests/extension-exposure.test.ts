@@ -98,8 +98,9 @@ describe("pi extension exposure", () => {
     }
   });
   test("a .env file in the working folder cannot set variables outside the extension's own names", async () => {
-    // loadEnv reads OBS_ names only
+    // the extension takes names from a working-folder file only through the allow-list in env-file.ts (behaviour is tested in lower-findings.test.ts)
     const src = readFileSync(join(import.meta.dir, "../extension/pi-observability.ts"), "utf8");
-    expect(/key\.startsWith\("OBS_"\)/.test(src)).toBe(true);
+    expect(src).toContain("envFromFile(content)");
+    expect(/key\.startsWith\("OBS_"\)/.test(src)).toBe(false);
   });
 });
