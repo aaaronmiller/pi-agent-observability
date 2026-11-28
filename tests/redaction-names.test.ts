@@ -88,3 +88,39 @@ test("T100: a turn too short to measure leaves the extension with an unavailable
   expect(r.value).toBeNull();
   expect(r.reason).toContain("short generation time");
 });
+
+// ── T082: an event driven through the extension leaves it redacted ──
+test("T082: a tool call and a tool result carrying a key-shaped value and a home folder leave the extension redacted, in the buffered event", async () => {
+  const d = mkdtempSync(join(tmpdir(), "obs-t082-")); roots.push(d);
+  const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Promise<Response>(() => {}) });
+  const secret = ["s", "k", "-", "abcdefghijklmnopqrstuvwx1234"].join("");
+  const ghp = ["gh", "p_", "abcdefghijklmnopqrstuvwxyz0123456789"].join("");
+  const home = ["", "home", "someone", "project"].join("/");
+  const saved: Record<string, string | undefined> = {};
+  const env = { OBS_LOCAL_STATE: join(d, "state"), OBS_SERVER_URL: `http://127.0.0.1:${srv.port}`, OBS_AUTH_TOKEN: "token-for-the-t082-test-1234", OBS_SEND_TIMEOUT_MS: "200", OBS_PAYLOAD_CAPTURE: "on" };
+  for (const [k, v] of Object.entries(env)) { saved[k] = process.env[k]; process.env[k] = v; }
+  const handlers = new Map<string, Handler>();
+  const pi: any = { registerFlag: () => {}, getFlag: () => undefined, appendEntry: () => {}, on: (n: string, h: Handler) => handlers.set(n, h), version: "1.0.0" };
+  try {
+    extension(pi);
+    const ctx = { cwd: join(d, "work"), sessionManager: { getSessionId: () => "session-t082", getSessionFile: () => undefined }, model: { provider: "p", id: "m" }, ui: { notify: () => {} } };
+    await handlers.get("session_start")?.({ reason: "startup" }, ctx);
+    await handlers.get("tool_call")?.({ toolCallId: "c1", toolName: "bash", input: { command: `curl -H "Authorization: Bearer ${secret}" ${home}/x`, api_key: ghp } }, ctx);
+    await handlers.get("tool_result")?.({ toolCallId: "c1", toolName: "bash", content: [{ type: "text", text: `token ${secret} at ${home}` }], isError: false }, ctx);
+    await handlers.get("session_shutdown")?.({ reason: "quit" }, ctx);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    srv.stop(true);
+  }
+  const dir = join(d, "state", "capture-buffer");
+  const text = readdirSync(dir).filter((f) => f.endsWith(".ndjson")).map((f) => readFileSync(join(dir, f), "utf8")).join("\n");
+  const names = text.split("\n").filter(Boolean).map((l) => JSON.parse(l).name);
+  expect(names).toContain("tool.start");
+  expect(names).toContain("tool.end");
+  expect(text).toContain("tool_name");
+  expect(text).toContain("content_text"); // capture is on, so the text is sent, and only after redaction
+  expect(text).not.toContain(secret);
+  expect(text).not.toContain(ghp);
+  expect(text).not.toContain(home);
+  expect(text, text.slice(0, 1500)).toContain("[redacted]");
+});
