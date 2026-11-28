@@ -69,6 +69,7 @@ const EMAIL = /(?<![A-Za-z0-9._%+-])(?!git@)[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.
 const PROMPT = /\b(?!git@)[a-z_][a-z0-9_-]{0,31}@[A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)*(?=:[~\/]|\s+[~\/]|:?\s*[$#%>]\s)/g;
 const TILDE_USER = /(?<![\w\/~.-])~[a-z_][a-z0-9_-]*(?=\/|\b)/gi;
 
+const COUNT_OF_TOKENS = /^[A-Za-z0-9_]*tokens\s*=\s*\d+$/i;
 const TEXT_PATTERNS: [string, RegExp][] = [
   ["private", /-----BEGIN [A-Z ]*PRIVATE\s+KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE\s+KEY-----|$)/g],
   ["bearer", /\bBearer\s+[A-Za-z0-9._~+\/=-]{8,}/gi],
@@ -82,6 +83,13 @@ const TEXT_PATTERNS: [string, RegExp][] = [
   ["aiza", /\bAIza[0-9A-Za-z_-]{30,}/g],
   ["eyj", /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/g],
   ["key_", /\b[A-Za-z]{2,12}key_[A-Za-z0-9_]{16,}/g], // made-up prefixed key strings in fixtures
+  // Shapes added in review 4: npm, Hugging Face, Stripe-style live and test keys, GitLab, Twilio (account and API key sids) and DigitalOcean.
+  ["npm_", /\bnpm_[A-Za-z0-9]{30,}/g],
+  ["hf_", /\bhf_[A-Za-z0-9]{30,}/g],
+  ["_", /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{10,}/g],
+  ["glpat-", /\bglpat-[A-Za-z0-9_-]{20,}/g],
+  ["", /\b(?:SK|AC)[0-9a-f]{32}\b/g],
+  ["dop_v1_", /\bdop_v1_[0-9a-f]{40,}/g],
 ];
 
 // A person's home folder is private: the user name in a path is removed.
@@ -99,7 +107,11 @@ export function redactText(s: string): string {
   if (has("~")) out = out.replace(TILDE_USER, "<home>");
   if (has("://")) out = out.replace(WEBHOOK_URL, REDACTED).replace(URL_PASSWORD, `$1${REDACTED}$2`);
   if (has("cookie")) out = out.replace(COOKIE_HEADER, (m) => m.slice(0, m.indexOf(":") + 1) + ` ${REDACTED}`);
-  for (const [gate, p] of TEXT_PATTERNS) if (gate === "" || has(gate)) out = out.replace(p, REDACTED);
+  for (const [gate, p] of TEXT_PATTERNS) {
+    if (gate !== "" && !has(gate)) continue;
+    // A count of tokens (max_tokens=4096, prompt_tokens=12) is a number, not a credential: a name in the plural holding only digits stays.
+    out = gate === "=" ? out.replace(p, (m) => (COUNT_OF_TOKENS.test(m) ? m : REDACTED)) : out.replace(p, REDACTED);
+  }
   if (has(":") || has("=")) out = out.replace(NAMED_SECRET, (m, name: string, value: string) => (HOLDS_NO_SECRET.test(value.replace(/\\/g, "")) ? m : name + REDACTED));
   if (has("--")) out = out.replace(FLAG_WITH_VALUE, (m, flag: string, ws: string, value: string) => (isSecretKey(flag.slice(2), value) && !HOLDS_NO_SECRET.test(value) ? flag + ws + REDACTED : m));
   if (has("-p")) out = out.replace(SHORT_PASSWORD_FLAG, `$1-p${REDACTED}`);
@@ -108,7 +120,53 @@ export function redactText(s: string): string {
   return out;
 }
 
+/**
+ * A secret split across two fields (the first half in one string, the rest in the next) passes a scan of each field alone. After the
+ * fields are redacted one by one, the strings of an object are also scanned joined end to end, in order; a window of up to four
+ * neighbouring strings that redacts differently joined than apart is replaced whole. Work is bounded: at most 400 strings and
+ * MAX_SCAN_CHARS characters are joined, so the cost stays linear in the size of the event.
+ */
+const JOIN_LEAVES_MAX = 400;
+const JOIN_WINDOW = 4;
+function redactJoined(root: unknown): unknown {
+  const leaves: { holder: any; key: string | number; text: string }[] = [];
+  let chars = 0;
+  const collect = (v: any, depth: number) => {
+    if (depth > 12 || leaves.length >= JOIN_LEAVES_MAX || chars >= MAX_SCAN_CHARS || v === null || typeof v !== "object") return;
+    for (const k of Object.keys(v)) {
+      const x = v[k];
+      if (typeof x === "string") { if (x !== REDACTED && leaves.length < JOIN_LEAVES_MAX && chars < MAX_SCAN_CHARS) { leaves.push({ holder: v, key: k, text: x }); chars += x.length; } }
+      else collect(x, depth + 1);
+    }
+  };
+  collect(root, 0);
+  if (leaves.length < 2) return root;
+  const joined = leaves.map((l) => l.text).join("");
+  if (redactText(joined) === joined) return root; // nothing in the joined text is a secret that was not one alone
+  for (let i = 0; i < leaves.length - 1; i++) {
+    for (let w = 2; w <= JOIN_WINDOW && i + w <= leaves.length; w++) {
+      const win = leaves.slice(i, i + w);
+      const text = win.map((l) => l.text).join("");
+      if (redactText(text) === text || !win.every((l) => redactText(l.text) === l.text)) continue; // only pieces that were each clean alone
+      // The smallest window that is a secret is replaced whole. The secret may run on into the next strings, so every following string
+      // made only of key characters (letters, digits, underscore, hyphen) goes with it: a neighbouring plain word can be caught by this,
+      // which is the safe side; a string with a space or any other character ends the run.
+      let end = i + w;
+      while (end < leaves.length && /[A-Za-z0-9_-]$/.test(leaves[end - 1].text) && /^[A-Za-z0-9_-]+$/.test(leaves[end].text)) end++;
+      for (const l of leaves.slice(i, end)) l.holder[l.key] = REDACTED;
+      i = end - 1;
+      break;
+    }
+  }
+  return root;
+}
+
 export function redactValue(v: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (depth === 0 && v !== null && typeof v === "object") return redactJoined(redactValueInner(v, 0, seen));
+  return redactValueInner(v, depth, seen);
+}
+
+function redactValueInner(v: unknown, depth: number, seen: WeakSet<object>): unknown {
   if (typeof v === "string") return redactText(v);
   if (v === null || typeof v !== "object") return v;
   if (depth > 12) return REDACTED;
