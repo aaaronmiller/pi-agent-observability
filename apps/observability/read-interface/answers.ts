@@ -249,8 +249,10 @@ export function aggregateAnswer(store: EventStore, ctx: Ctx) {
   const fresh = (ctx.aggregateFreshSeconds ?? DEFAULT_AGGREGATE_FRESH_SECONDS) * 1000;
   const events = byTime(store.allEvents());
   const at = new Date(ctx.nowMs).toISOString();
-  // A session is running when its latest start is later than its latest end, so one resumed under the same id counts again.
-  const lastStart = new Map<string, number>(), lastEnd = new Map<string, number>();
+  // A session is running when the last of its starts and ends, in the order they happened (`events` is in that order: sequence within a
+  // producer, the clock only placing one producer against another), is a start; so one resumed under the same id counts again, and an
+  // end whose clock reads earlier than its start still ends the session.
+  const running = new Map<string, boolean>();
   const lastAt = new Map<string, number>();
   const instant = (e: StoredEvent) => {
     // The time an event names is trusted no further than the time it arrived: a clock in the future cannot keep a session live.
@@ -261,12 +263,11 @@ export function aggregateAnswer(store: EventStore, ctx: Ctx) {
   for (const e of events) {
     if (!e.session_id) continue;
     const t = instant(e);
-    if (e.name === "session.start") { started.add(e.session_id); if (!Number.isNaN(t) && t >= (lastStart.get(e.session_id) ?? -Infinity)) lastStart.set(e.session_id, t); }
-    if (e.name === "session.end" && !Number.isNaN(t) && t >= (lastEnd.get(e.session_id) ?? -Infinity)) lastEnd.set(e.session_id, t);
+    if (e.name === "session.start") { started.add(e.session_id); running.set(e.session_id, true); }
+    if (e.name === "session.end") running.set(e.session_id, false);
     if (!Number.isNaN(t) && t > (lastAt.get(e.session_id) ?? -Infinity)) lastAt.set(e.session_id, t);
   }
-  const ended = new Set<string>([...lastEnd.keys()].filter((x) => (lastStart.get(x) ?? -Infinity) <= (lastEnd.get(x) as number)));
-  const open = [...started].filter((x) => !ended.has(x));
+  const open = [...started].filter((x) => running.get(x) === true);
   const live = open.filter((x) => ctx.nowMs - (lastAt.get(x) ?? -Infinity) <= fresh);
   const excluded_stale = open.length - live.length;
   const latestOf = (evs: StoredEvent[]) => evs.reduce<string>((m, e) => (e.occurred_at > m ? e.occurred_at : m), "");

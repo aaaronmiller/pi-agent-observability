@@ -76,3 +76,21 @@ test("a session class reported as unavailable is an unavailable reading, never o
   expect(a.readings.find((r: any) => r.measure === "model")).toMatchObject({ state: "observed", value: "model-a" });
   s.close();
 });
+
+// Review 3, finding 5: ended or running is decided by the order the events happened in (sequence within a producer), not by their timestamps.
+test("an end whose clock reads earlier than its start still ends the session", async () => {
+  const s = store();
+  // one producer: the start is seq n+1, the end n+2, but the clock stepped back between them
+  ingestBatch(s, [ev("s1", "session.start", "2026-11-27T10:00:30.000Z"), ev("s1", "session.end", "2026-11-27T10:00:10.000Z"), ev("s2", "session.start", "2026-11-27T10:00:12.000Z")]);
+  const svc = createReadService({ store: () => s, token: TOKEN, now: () => Date.parse("2026-11-27T10:00:40.000Z") });
+  expect(by(await get(svc, "aggregate")).agent_count.value).toBe(1); // s2 only
+  s.close();
+});
+
+test("a start whose clock reads earlier than the end before it still resumes the session", async () => {
+  const s = store();
+  ingestBatch(s, [ev("s1", "session.start", "2026-11-27T10:00:30.000Z"), ev("s1", "session.end", "2026-11-27T10:00:35.000Z"), ev("s1", "session.start", "2026-11-27T10:00:05.000Z"), ev("s1", "heartbeat", "2026-11-27T10:00:36.000Z")]);
+  const svc = createReadService({ store: () => s, token: TOKEN, now: () => Date.parse("2026-11-27T10:00:40.000Z") });
+  expect(by(await get(svc, "aggregate")).agent_count).toMatchObject({ value: 1, state: "observed" });
+  s.close();
+});
