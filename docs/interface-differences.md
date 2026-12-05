@@ -2,6 +2,8 @@
 
 The events contract (specs/001-events-from-record/contracts and data-model.md) is the authority. This page lists where a consumer departs from it. Each row is pinned by a test in tests/consumer-contracts.test.ts, which runs the consumers' own adapter sources (copied verbatim, tests/fixtures/consumers/SOURCE.md) against this component's real answers. This component does not edit the other components.
 
+Added here (2026-12-04, later): `events` takes `order=newest` (with `limit`): the newest N events in chronological order, with `truncated` and `older_events` in the answer, cut by a store query (`latestEvents`). Without it the answer is unchanged. The views ask for it so a large store reads as its newest window; a read interface older than this clause ignores the parameter and answers no `truncated`, which the views read as too old, not as a window. Pinned by `tests/read-events-newest.test.ts` and the `views_form.newest` entries of the shared fixture.
+
 Fixed here (this component departed from its own contract): call rows lacked `tokens`, `attempt_id`, `session_id`, `task_id` and the other fields of the Call row. The calls answer now returns the joined call rows.
 
 Added here (Wave 1 Edge 3, H-29 and H-30, closed 2026-12-04; shared fixture `tests/fixtures/read-interface/events-after-gaps.json`, checked by `tests/read-fixture-shared.test.ts`): the read interface now offers `events`, `after`, and `gaps`, and `gaps` exposes `from` and `to` alongside `missing_from` and `missing_to` (resolving D-2 and the questions part of D-3 on the events side).

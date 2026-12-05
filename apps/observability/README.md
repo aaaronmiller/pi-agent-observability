@@ -61,7 +61,7 @@ Environment: `OBS_PORT` (43190), `OBS_HOST`, `OBS_EVENT_STORE`, `OBS_SETTINGS_FI
 
 Every answer is a list of readings, each with a value, a state (`observed`, `estimated`, `stale`, `unavailable`, `conflicting`), a source and an observation time. An unavailable value is `null`, never zero.
 
-Questions: `session`, `agent-figures`, `alerts`, `coverage`, `calls`, `utilization`, `outcomes`, `stalled`, `tool-calls`, `versions`, `skill-events`, `aggregate`.
+Questions: `session`, `agent-figures`, `alerts`, `coverage`, `calls`, `utilization`, `outcomes`, `stalled`, `tool-calls`, `versions`, `skill-events`, `aggregate`, `events`, `after`, `gaps`. `events` takes `producer_id`, `session`, `kind`, `limit` and `order` (`oldest`, the default, or `newest`: the newest `limit` events in chronological order, with `truncated` and `older_events` in the answer); the contract page has the rest.
 
 ```bash
 # As a service

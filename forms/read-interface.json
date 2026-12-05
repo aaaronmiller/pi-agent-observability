@@ -49,6 +49,15 @@
       "name": "gaps"
     }
   ],
+  "parameters": {
+    "events": {
+      "producer_id": "text, optional",
+      "session": "text, optional",
+      "kind": "text, optional",
+      "limit": "positive integer, optional",
+      "order": "oldest (the default, as if absent) or newest; newest answers the newest `limit` events (all when no limit) in chronological order and adds `truncated` and `older_events`"
+    }
+  },
   "answer_schema": {
     "type": "object",
     "required": [
@@ -158,6 +167,12 @@
             }
           }
         }
+      },
+      "truncated": {
+        "type": "boolean"
+      },
+      "older_events": {
+        "type": "integer"
       }
     }
   }

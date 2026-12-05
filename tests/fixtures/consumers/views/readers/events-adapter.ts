@@ -1,7 +1,7 @@
 // The one place the events component's form meets the views' form. The events contract
 // (producer_id, producer_epoch, seq, occurred_at as RFC 3339 text, machine_id, session_id, project_id, task_id) is the authority.
 // Nothing else in the views names a contract field.
-import type { StoreLike } from "../shell/context";
+import type { EventsWindow, StoreLike } from "../shell/context";
 import type { Envelope } from "./events-stream";
 
 export interface ContractEvent {
@@ -24,7 +24,7 @@ export function adaptEvent(e: ContractEvent): Envelope {
 /** What the events read interface does not offer today (see held row H-31 in tasks.md; H-29 closed 2026-12-04: `events`, `after` and `gaps` are offered). */
 export const HELD_QUESTIONS = ["proposals", "reviews", "settings"] as const;
 
-type Raw = { read(op: string, args?: Record<string, unknown>): Promise<unknown>; subscribe?(cb: (e: ContractEvent) => void): () => void };
+type Raw = { read(op: string, args?: Record<string, unknown>): Promise<unknown>; subscribe?(cb: (e: ContractEvent) => void): () => void; window?(): EventsWindow | null };
 
 /** Wrap a raw store (contract form) as the views' store. */
 export function adaptStore(raw: Raw): StoreLike & { name?: string } {
@@ -41,6 +41,7 @@ export function adaptStore(raw: Raw): StoreLike & { name?: string } {
       return raw.read(op, args);
     },
   };
+  if (raw.window) out.window = () => raw.window!();
   if (raw.subscribe) out.subscribe = (cb) => raw.subscribe!((e) => cb(adaptEvent(e)));
   return out;
 }
@@ -58,13 +59,27 @@ function listOf(body: unknown, key: "events" | "gaps", op: string): unknown[] {
 /** The store of the real events component. `events`, `after` and `gaps` are asked of it in its own spelling (producer_id, producer_epoch, seq)
  *  and read through the one adapter above; the questions it does not offer read unavailable, with the reason. */
 export function contractStore(ask: (question: string, args?: Record<string, unknown>) => Promise<unknown>): StoreLike & { name: string } {
+  let last: EventsWindow | null = null;
   const raw: Raw = {
     name: "events",
+    window: () => last,
     async read(op, args) {
       if ((HELD_QUESTIONS as readonly string[]).includes(op)) throw new Error(`the events read interface offers no ${op} question (held row in tasks.md)`);
+      if (op === "events") last = null;
       const body = await ask(op, args);
-      if (op === "events" || op === "after") return listOf(body, "events", op);
+      if (op === "events" || op === "after") {
+        const list = listOf(body, "events", op);
+        // an answer that says older events exist beyond its window is a window, not a failure; what it left out is kept for the page to say
+        if (op === "events" && (body as { truncated?: unknown }).truncated === true) {
+          const n = (body as { older_events?: unknown }).older_events;
+          last = { shown: list.length, older: typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null };
+        }
+        return list;
+      }
       if (op === "gaps") return listOf(body, "gaps", op);
+      // any other question the owner offers is returned as answered, but an answer that says it is unavailable is an error with its reason
+      const b = body as { state?: unknown; reason?: unknown } | null;
+      if (b !== null && typeof b === "object" && b.state === "unavailable") throw new Error(`the events read interface answered ${op} as unavailable: ${typeof b.reason === "string" ? b.reason : "no reason given"}`);
       return body;
     },
   };

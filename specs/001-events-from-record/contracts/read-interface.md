@@ -52,8 +52,11 @@ Returns `{ interface_version, question: "events", answered_at, events }`.
 
 - `events`: stored events ordered chronologically via `byTime(store.allEvents())` (within each producer by `(producer_epoch, seq)`, merged across producers by `occurred_at` with deterministic tie-breaking).
 - Each item uses the contract envelope shape (`envelope_version`, `producer_id`, `producer_epoch`, `seq`, `source`, `machine_id`, `occurred_at` as RFC 3339 text, `kind`, `name`, `payload`, `rebuilt`, and optional `harness`, `session_id`, `project_id`, `task_id`, `locator`, `semconv_version`). Text fields and payload values are redacted before leaving the service.
-- Optional query parameters: `producer_id`, `session`, `kind`, and `limit` (positive integer; invalid values return HTTP 400).
-- CLI equivalent: `events [--producer_id <id>] [--session <id>] [--kind <kind>] [--limit <n>]`.
+- Optional query parameters: `producer_id`, `session`, `kind`, `limit` (positive integer; invalid values return HTTP 400) and `order`.
+- `order` is `oldest` or `newest`; any other value, an empty one included, returns HTTP 400 (`order must be oldest or newest`, the value is not echoed). Absent or `oldest`: the answer above, with `limit` keeping the oldest events and no further field, byte for byte as before.
+- `order=newest`: the filters apply first, then the newest `limit` of the matching events are answered (all of them when there is no `limit`), still in the chronological order above. "Newest" is the latest instant `occurred_at` names, an offset read as the instant it names; two events at one instant are cut by `producer_id`, `producer_epoch` and `seq`, highest first, so the cut is the same on every read. The answer adds two fields: `truncated` (true when matching events older than the returned window exist) and `older_events` (how many matching events are older than the window; 0 when `truncated` is false). The store cuts the window by a query; the service does not load every event to answer it.
+- A consumer that sends `order=newest` and gets an answer without `truncated` is talking to a read interface older than this clause, which ignores the parameter and answers the oldest events; it must treat that as an interface too old, not as a window.
+- CLI equivalent: `events [--producer_id <id>] [--session <id>] [--kind <kind>] [--limit <n>] [--order oldest|newest]`.
 
 ### `GET /read/after`
 

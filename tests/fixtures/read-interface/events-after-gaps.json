@@ -299,6 +299,225 @@
           }
         ]
       }
+    },
+    {
+      "path": "/read/events?order=newest&limit=3",
+      "body": {
+        "interface_version": "1",
+        "question": "events",
+        "answered_at": "2026-12-02T12:00:10.000Z",
+        "events": [
+          {
+            "envelope_version": "1",
+            "producer_id": "producer-a",
+            "producer_epoch": 1,
+            "seq": 4,
+            "source": "harness-a",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:04.000Z",
+            "kind": "gate",
+            "name": "gate_check",
+            "payload": {
+              "seq": 4
+            },
+            "rebuilt": false,
+            "session_id": "session-1"
+          },
+          {
+            "envelope_version": "1",
+            "producer_id": "producer-a",
+            "producer_epoch": 2,
+            "seq": 0,
+            "source": "harness-a",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:05.000Z",
+            "kind": "gate",
+            "name": "gate_check",
+            "payload": {
+              "seq": 0
+            },
+            "rebuilt": false,
+            "session_id": "session-1"
+          },
+          {
+            "envelope_version": "1",
+            "producer_id": "events-intake",
+            "producer_epoch": 1,
+            "seq": 0,
+            "source": "events-intake",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:06.000Z",
+            "kind": "risk",
+            "name": "gap.found",
+            "payload": {
+              "producer_id": "producer-a",
+              "producer_epoch": 1,
+              "missing_from": 3,
+              "missing_to": 3
+            },
+            "rebuilt": false
+          }
+        ],
+        "truncated": true,
+        "older_events": 3
+      }
+    },
+    {
+      "path": "/read/events?order=newest&limit=6",
+      "body": {
+        "interface_version": "1",
+        "question": "events",
+        "answered_at": "2026-12-02T12:00:10.000Z",
+        "events": [
+          {
+            "envelope_version": "1",
+            "producer_id": "producer-a",
+            "producer_epoch": 1,
+            "seq": 1,
+            "source": "harness-a",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:01.000Z",
+            "kind": "gate",
+            "name": "session_start",
+            "payload": {
+              "seq": 1
+            },
+            "rebuilt": false,
+            "harness": "harness-a",
+            "session_id": "session-1",
+            "project_id": "project-a",
+            "task_id": "task-1"
+          },
+          {
+            "envelope_version": "1",
+            "producer_id": "producer-a",
+            "producer_epoch": 1,
+            "seq": 2,
+            "source": "harness-a",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:02.000Z",
+            "kind": "gate",
+            "name": "gate_check",
+            "payload": {
+              "seq": 2
+            },
+            "rebuilt": false,
+            "session_id": "session-1"
+          },
+          {
+            "envelope_version": "1",
+            "producer_id": "producer-b",
+            "producer_epoch": 1,
+            "seq": 1,
+            "source": "harness-a",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:03.000Z",
+            "kind": "gate",
+            "name": "session_start",
+            "payload": {
+              "seq": 1
+            },
+            "rebuilt": false,
+            "session_id": "session-2"
+          },
+          {
+            "envelope_version": "1",
+            "producer_id": "producer-a",
+            "producer_epoch": 1,
+            "seq": 4,
+            "source": "harness-a",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:04.000Z",
+            "kind": "gate",
+            "name": "gate_check",
+            "payload": {
+              "seq": 4
+            },
+            "rebuilt": false,
+            "session_id": "session-1"
+          },
+          {
+            "envelope_version": "1",
+            "producer_id": "producer-a",
+            "producer_epoch": 2,
+            "seq": 0,
+            "source": "harness-a",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:05.000Z",
+            "kind": "gate",
+            "name": "gate_check",
+            "payload": {
+              "seq": 0
+            },
+            "rebuilt": false,
+            "session_id": "session-1"
+          },
+          {
+            "envelope_version": "1",
+            "producer_id": "events-intake",
+            "producer_epoch": 1,
+            "seq": 0,
+            "source": "events-intake",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:06.000Z",
+            "kind": "risk",
+            "name": "gap.found",
+            "payload": {
+              "producer_id": "producer-a",
+              "producer_epoch": 1,
+              "missing_from": 3,
+              "missing_to": 3
+            },
+            "rebuilt": false
+          }
+        ],
+        "truncated": false,
+        "older_events": 0
+      }
+    },
+    {
+      "path": "/read/events?order=newest&limit=2&producer_id=producer-a",
+      "body": {
+        "interface_version": "1",
+        "question": "events",
+        "answered_at": "2026-12-02T12:00:10.000Z",
+        "events": [
+          {
+            "envelope_version": "1",
+            "producer_id": "producer-a",
+            "producer_epoch": 1,
+            "seq": 4,
+            "source": "harness-a",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:04.000Z",
+            "kind": "gate",
+            "name": "gate_check",
+            "payload": {
+              "seq": 4
+            },
+            "rebuilt": false,
+            "session_id": "session-1"
+          },
+          {
+            "envelope_version": "1",
+            "producer_id": "producer-a",
+            "producer_epoch": 2,
+            "seq": 0,
+            "source": "harness-a",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:05.000Z",
+            "kind": "gate",
+            "name": "gate_check",
+            "payload": {
+              "seq": 0
+            },
+            "rebuilt": false,
+            "session_id": "session-1"
+          }
+        ],
+        "truncated": true,
+        "older_events": 2
+      }
     }
   ],
   "unavailable": [
@@ -329,6 +548,17 @@
       "body": {
         "interface_version": "1",
         "question": "gaps",
+        "answered_at": "2026-12-02T12:00:10.000Z",
+        "state": "unavailable",
+        "reason": "store could not be read: store offline",
+        "readings": []
+      }
+    },
+    {
+      "path": "/read/events?order=newest&limit=3",
+      "body": {
+        "interface_version": "1",
+        "question": "events",
         "answered_at": "2026-12-02T12:00:10.000Z",
         "state": "unavailable",
         "reason": "store could not be read: store offline",
@@ -409,6 +639,76 @@
         "from": 3,
         "to": 3
       }
-    ]
+    ],
+    "newest": {
+      "window": {
+        "limit": 3,
+        "events": [
+          [
+            "producer-a",
+            1,
+            4,
+            "gate_check"
+          ],
+          [
+            "producer-a",
+            2,
+            0,
+            "gate_check"
+          ],
+          [
+            "events-intake",
+            1,
+            0,
+            "gap.found"
+          ]
+        ],
+        "truncated": true,
+        "older_events": 3
+      },
+      "whole": {
+        "limit": 6,
+        "events": [
+          [
+            "producer-a",
+            1,
+            1,
+            "session_start"
+          ],
+          [
+            "producer-a",
+            1,
+            2,
+            "gate_check"
+          ],
+          [
+            "producer-b",
+            1,
+            1,
+            "session_start"
+          ],
+          [
+            "producer-a",
+            1,
+            4,
+            "gate_check"
+          ],
+          [
+            "producer-a",
+            2,
+            0,
+            "gate_check"
+          ],
+          [
+            "events-intake",
+            1,
+            0,
+            "gap.found"
+          ]
+        ],
+        "truncated": false,
+        "older_events": 0
+      }
+    }
   }
 }

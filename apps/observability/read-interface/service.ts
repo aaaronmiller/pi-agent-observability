@@ -102,9 +102,12 @@ export function createReadService(o: ReadServiceOptions) {
           case "events": {
             const lim = parsePositiveInt(url.searchParams.get("limit"), "limit");
             if (!lim.ok) return json({ error: lim.error }, 400);
+            const order = url.searchParams.get("order");
+            if (order !== null && order !== "oldest" && order !== "newest") return json({ error: "order must be oldest or newest" }, 400);
             return json({
               ...base,
               ...eventsAnswer(store, {
+                order: order === "newest" ? "newest" : undefined,
                 producer_id: url.searchParams.get("producer_id") || undefined,
                 session: s || undefined,
                 kind: url.searchParams.get("kind") || undefined,

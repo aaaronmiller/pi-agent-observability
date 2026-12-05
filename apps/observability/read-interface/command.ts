@@ -34,7 +34,7 @@ export async function runReadCommand(argv: string[], opts: { now?: () => number;
     token, now: opts.now, partsRoot: env.OBS_PARTS_ROOT || null, eventsVersionFile: join(import.meta.dir, "..", "VERSION"),
   });
   const params = new URLSearchParams();
-  for (const k of ["session", "task", "attempt", "from", "to", "skill", "producer_id", "producer_epoch", "seq", "kind", "limit"]) {
+  for (const k of ["session", "task", "attempt", "from", "to", "skill", "producer_id", "producer_epoch", "seq", "kind", "limit", "order"]) {
     const v = flag(k);
     if (v !== undefined) params.set(k, v);
   }

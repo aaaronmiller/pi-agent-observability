@@ -385,10 +385,16 @@ export type EventsFilter = {
   session?: string;
   kind?: string;
   limit?: number;
+  /** `newest`: the newest `limit` events (all when no limit), still in chronological order, with `truncated` and `older_events` in the answer. Absent: the answer as it always was. */
+  order?: "newest";
 };
 
 /** Stored events in chronological order (`byTime`), optionally filtered and capped, in ContractEvent shape. */
 export function eventsAnswer(store: EventStore, filter: EventsFilter = {}) {
+  if (filter.order === "newest") {
+    const w = store.latestEvents({ producer_id: filter.producer_id, session_id: filter.session, kind: filter.kind, limit: filter.limit });
+    return { events: byTime(w.events).map(toContractEvent), truncated: w.older > 0, older_events: w.older };
+  }
   let rows = byTime(store.allEvents());
   if (filter.producer_id) rows = rows.filter((e) => e.producer_id === filter.producer_id);
   if (filter.session) rows = rows.filter((e) => e.session_id === filter.session);

@@ -72,3 +72,14 @@ test("the views' adapter reads an unavailable answer of the real service as unav
   await expect(store.read("after", fx.views_form.after.cursor)).rejects.toThrow(/unavailable.*store offline/);
   await expect(store.read("gaps")).rejects.toThrow(/unavailable.*store offline/);
 });
+
+test("the views' adapter reads the real service's newest window as a window: the events in order, what was left out counted, and nothing left out when the window is the whole", async () => {
+  const svc = realService();
+  const { window: w, whole } = fx.views_form.newest;
+  const cut = contractStore(async () => stable((await answer(svc, `/read/events?order=newest&limit=${w.limit}`)).body));
+  expect(((await cut.read("events")) as any[]).map(key)).toEqual(w.events);
+  expect(cut.window?.()).toEqual({ shown: w.events.length, older: w.older_events });
+  const all = contractStore(async () => stable((await answer(svc, `/read/events?order=newest&limit=${whole.limit}`)).body));
+  expect(((await all.read("events")) as any[]).map(key)).toEqual(whole.events);
+  expect(all.window?.()).toBeNull();
+});

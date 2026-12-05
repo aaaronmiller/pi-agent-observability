@@ -11,7 +11,7 @@ against what the consumers really do. Do not edit them; replace them from the so
 | telemetry/src/model/time.ts | telemetry, src/model/time.ts |
 | telemetry/src/model/values.ts | telemetry, src/model/values.ts |
 
-Copied 2026-11-27; views/readers/events-adapter.ts replaced 2026-12-04 (the adapter binds `events`, `after` and `gaps` to this component's read interface). The consumers' fixture classes (their store and read fixtures) are code that imports their own
+Copied 2026-11-27; views/readers/events-adapter.ts replaced 2026-12-04 (the adapter binds `events`, `after` and `gaps` to this component's read interface). Replaced again 2026-12-04 (later): the adapter reads the `order=newest` window (`truncated`, `older_events`) and keeps what the last `events` read left out (`window()`). The consumers' fixture classes (their store and read fixtures) are code that imports their own
 test clock and shells, so the adapters they feed are copied instead and driven by this component's real store.
 Known differences between these consumers and the events contract are in docs/interface-differences.md.
 

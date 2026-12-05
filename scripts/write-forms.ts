@@ -48,12 +48,19 @@ export function readInterfaceForm() {
     title: "Read interface",
     request: "GET /read/<question>, with the access token in the Authorization header (never in the address)",
     questions: READ_QUESTIONS.map((name) => ({ name })),
+    parameters: {
+      events: {
+        producer_id: "text, optional", session: "text, optional", kind: "text, optional", limit: "positive integer, optional",
+        order: "oldest (the default, as if absent) or newest; newest answers the newest `limit` events (all when no limit) in chronological order and adds `truncated` and `older_events`",
+      },
+    },
     answer_schema: {
       type: "object", required: ["interface_version", "question", "answered_at"],
       properties: {
         interface_version: { type: "string", enum: [READ_INTERFACE_VERSION] }, question: { type: "string", enum: [...READ_QUESTIONS] },
         answered_at: { type: "string" }, state: { type: "string", enum: ["unavailable"] }, reason: { type: "string" },
         readings: { type: "array", items: READING },
+        truncated: { type: "boolean" }, older_events: { type: "integer" },
       },
     },
   };

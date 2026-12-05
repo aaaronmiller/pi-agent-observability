@@ -486,6 +486,9 @@ export interface EventStore {
   reusedSequences(): { producer_id: string; producer_epoch: number; count: number; first_at: string; last_at: string }[];
   countEvents(): number;
   allEvents(): StoredEvent[];
+  /** The newest events by the instant `occurred_at` names (an offset is read as the instant it names), at most `limit` of them (all when absent),
+   *  oldest of the window first, and how many matching events are older than the window. Filtered and cut by the query, never by loading the table. */
+  latestEvents(f: { producer_id?: string; session_id?: string; kind?: string; limit?: number }): { events: StoredEvent[]; older: number };
   eventsOfSession(sessionId: string): StoredEvent[];
   recordRefusal(r: RefusalRow): void;
   refusals(): RefusalRow[];
@@ -551,6 +554,19 @@ export function openEventStore(path: string): EventStore {
     reusedSequences: () => db.query("SELECT producer_id, producer_epoch, count, first_at, last_at FROM reused_sequences ORDER BY producer_id, producer_epoch").all() as any[],
     countEvents: () => (db.query("SELECT COUNT(*) AS n FROM events").get() as any).n,
     allEvents: () => (db.query("SELECT * FROM events ORDER BY producer_id, producer_epoch, seq").all() as any[]).map(toStored),
+    latestEvents: (f) => db.transaction(() => {
+      const where: string[] = [];
+      const args: Record<string, unknown> = {};
+      if (f.producer_id) { where.push("producer_id = $producer_id"); args.$producer_id = f.producer_id; }
+      if (f.session_id) { where.push("session_id = $session_id"); args.$session_id = f.session_id; }
+      if (f.kind) { where.push("kind = $kind"); args.$kind = f.kind; }
+      const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
+      const total = (db.query(`SELECT COUNT(*) AS n FROM events ${w}`).get(args as any) as any).n as number;
+      // LIMIT -1 is no limit; the sort key repeats the primary key so the cut is the same on every read
+      const rows = db.query(`SELECT * FROM events ${w} ORDER BY julianday(occurred_at) DESC, producer_id DESC, producer_epoch DESC, seq DESC LIMIT $limit`)
+        .all({ ...args, $limit: f.limit ?? -1 } as any) as any[];
+      return { events: rows.reverse().map(toStored), older: Math.max(0, total - rows.length) };
+    })(),
     eventsOfSession: (id) => (db.query("SELECT * FROM events WHERE session_id = $id ORDER BY producer_id, producer_epoch, seq").all({ $id: id } as any) as any[]).map(toStored),
     recordRefusal(r) {
       db.query("INSERT INTO refusals (source, refusal_reason, envelope_version, received_at) VALUES ($s, $r, $v, $t)")
