@@ -4,13 +4,15 @@ The events contract (specs/001-events-from-record/contracts and data-model.md) i
 
 Fixed here (this component departed from its own contract): call rows lacked `tokens`, `attempt_id`, `session_id`, `task_id` and the other fields of the Call row. The calls answer now returns the joined call rows.
 
+Added here (Wave 1 Edge 3, H-29 and H-30, closed 2026-12-04; shared fixture `tests/fixtures/read-interface/events-after-gaps.json`, checked by `tests/read-fixture-shared.test.ts`): the read interface now offers `events`, `after`, and `gaps`, and `gaps` exposes `from` and `to` alongside `missing_from` and `missing_to` (resolving D-2 and the questions part of D-3 on the events side).
+
 | ID | Consumer | Consumer reads | Contract says | Held row |
 |---|---|---|---|---|
 | D-1 | views, readers/tool-calls.ts | payload `call` and `tool` | Tool call: `tool_call_id`, `tool_name` (data-model.md) | H-36 |
-| D-2 | views, readers/events-adapter.ts | gap `from`, `to` | Gap: `missing_from`, `missing_to` (data-model.md) | H-37 |
-| D-3 | views, readers/events-adapter.ts and agent-figures.ts | questions `events`, `after`, `gaps`; event name `agent.figures` | Read interface offers neither; the event is `status_header.figures` (vocabulary) | H-29, H-30, H-38 |
+| D-2 | views, readers/events-adapter.ts | Resolved 2026-12-04: the views adapter reads a gap's `missing_from` and `missing_to` first and `from` and `to` only when those are absent | `/read/gaps` carries both spellings; `/read/coverage` keeps `missing_from`/`missing_to` | H-37 (closed) |
+| D-3 | views, readers/events-adapter.ts and agent-figures.ts | event name `agent.figures` (questions `events`, `after`, `gaps` now offered) | No producer sends `agent.figures`; the contract event is `status_header.figures` (vocabulary) | H-38 |
 
-D-3 detail: the three questions are already held (H-29 catch-up, H-30 gaps). The name `agent.figures` has no producer here; the contract's event is `status_header.figures`, and the figures answer reads that.
+D-3 detail: `events`, `after`, and `gaps` are now answered by the read interface (H-29, H-30). The name `agent.figures` has no producer here; the contract's event is `status_header.figures`, and the figures answer reads that.
 
 | ID | Consumer | Consumer reads | Contract says | Held row |
 |---|---|---|---|---|

@@ -19,6 +19,9 @@
 | Alerts | Open alerts with delivery state |
 | Coverage | Coverage entries; refused deliveries and unavailable sources, each with its source and reason; gaps; the `retention` setting with its standing (REQ-019, REQ-021, REQ-141, REQ-167) |
 | Call rows | For a task, attempt or session |
+| Events | Stored events in chronological order (`byTime`), in contract envelope shape, with optional `producer_id`, `session`, `kind`, and `limit` filters |
+| After | Catch-up events for one producer strictly after `(producer_epoch, seq)`, ordered by `(producer_epoch, seq)` with no duplicates |
+| Gaps | Open missing sequence ranges per producer and epoch (`producer_id`, `producer_epoch`, `from`, `to`, plus gap metadata) |
 
 The exact list of questions for each consumer is the consumer's to accept.
 
@@ -38,3 +41,34 @@ The exact list of questions for each consumer is the consumer's to accept.
 - `work_completed`: runs whose outcome is `succeeded`. Unavailable only when the store holds no events.
 - `tokens_per_second`: the latest rate of each counted session, added, where that rate is itself inside the window. A rate given as a Reading uses its value when its state is `observed` or `estimated`. A rate that is not a usable number is left out and counted in `excluded_unusable`; it never nulls the sum.
 - Empty or unusable data is `unavailable` with a `reason`, never an observed zero.
+
+## Events, catch-up and gaps questions
+
+These three questions expose stored envelope events and open sequence gaps for downstream consumers (such as views) through the same versioned, header-authenticated read interface and CLI command.
+
+### `GET /read/events`
+
+Returns `{ interface_version, question: "events", answered_at, events }`.
+
+- `events`: stored events ordered chronologically via `byTime(store.allEvents())` (within each producer by `(producer_epoch, seq)`, merged across producers by `occurred_at` with deterministic tie-breaking).
+- Each item uses the contract envelope shape (`envelope_version`, `producer_id`, `producer_epoch`, `seq`, `source`, `machine_id`, `occurred_at` as RFC 3339 text, `kind`, `name`, `payload`, `rebuilt`, and optional `harness`, `session_id`, `project_id`, `task_id`, `locator`, `semconv_version`). Text fields and payload values are redacted before leaving the service.
+- Optional query parameters: `producer_id`, `session`, `kind`, and `limit` (positive integer; invalid values return HTTP 400).
+- CLI equivalent: `events [--producer_id <id>] [--session <id>] [--kind <kind>] [--limit <n>]`.
+
+### `GET /read/after`
+
+Returns `{ interface_version, question: "after", answered_at, events }`.
+
+- Required query parameters: `producer_id` (non-empty string), `producer_epoch` (non-negative integer), and `seq` (non-negative integer). Optional: `limit` (positive integer). Missing or non-numeric cursor parameters return HTTP 400 with an error message that does not echo untrusted values.
+- Returns all stored events for `producer_id` strictly after `(producer_epoch, seq)`, meaning `producer_epoch > givenEpoch` or (`producer_epoch === givenEpoch` and `seq > givenSeq`), ordered by `(producer_epoch, seq)` ascending with zero duplicates. Handles epoch rollover without skipping `seq = 0` in a newer epoch.
+- CLI equivalent: `after --producer_id <id> --producer_epoch <n> --seq <n> [--limit <n>]` (also accepts `--producer-id` and `--producer-epoch`).
+
+### `GET /read/gaps`
+
+Returns `{ interface_version, question: "gaps", answered_at, gaps }`.
+
+- `gaps`: open missing sequence ranges computed by `gapsOf(store)` (excluding resolved out-of-order disorder records where nothing remains missing). Optional query parameter: `producer_id`.
+- Each item carries `{ producer_id, producer_epoch, from, to }` alongside `missing_from`, `missing_to`, `found_at`, `disorder`, `recovered_from`, and `recovered_to`.
+- CLI equivalent: `gaps [--producer_id <id>]`.
+
+For all three questions, when the store cannot be read the service answers with `state: "unavailable"` and a `reason`, never an empty `events` or `gaps` list.

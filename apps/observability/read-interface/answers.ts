@@ -1,11 +1,12 @@
 /** The answers of the read interface (contracts/read-interface.md): every value is a Reading. */
 import { readFileSync } from "node:fs";
 import type { EventStore, StoredEvent } from "../db.js";
-import { gapsOf } from "../watchdog/gaps.js";
+import { gapsOf, type Gap } from "../watchdog/gaps.js";
 import { callRows } from "../readers/call-join.js";
 import { coverageEntries } from "../watchdog/coverage.js";
 import { STATES } from "../../../shared/envelope.js";
 import { applyStaleness, conflicting, makeReading, type Reading } from "../../../shared/reading.js";
+import { redactText, redactValue } from "../../../adapters/shared/redact.js";
 
 export type Ctx = {
   nowMs: number;
@@ -334,4 +335,111 @@ export function aggregateAnswer(store: EventStore, ctx: Ctx) {
 export function aggregateUnavailable(ctx: Ctx, reason: string) {
   const at = new Date(ctx.nowMs).toISOString();
   return { readings: AGGREGATE_MEASURES.map((m) => ({ ...makeReading({ subject: "fleet", measure: m, value: null, state: "unavailable", source: "events", observed_at: at, reason }), age_seconds: 0 })) };
+}
+
+export type ContractEvent = {
+  envelope_version: string;
+  producer_id: string;
+  producer_epoch: number;
+  seq: number;
+  source: string;
+  machine_id: string;
+  occurred_at: string;
+  kind: string;
+  name: string;
+  payload: Record<string, unknown>;
+  rebuilt: boolean;
+  harness?: string;
+  session_id?: string;
+  project_id?: string;
+  task_id?: string;
+  locator?: string;
+  semconv_version?: string;
+};
+
+const CONTRACT_OPTIONAL_TEXT = ["harness", "session_id", "project_id", "task_id", "locator", "semconv_version"] as const;
+
+/** Maps a stored event to the contract envelope shape, scrubbing any secret-like text or payload values. */
+export function toContractEvent(e: StoredEvent): ContractEvent {
+  const out: ContractEvent = {
+    envelope_version: e.envelope_version,
+    producer_id: redactText(e.producer_id),
+    producer_epoch: e.producer_epoch,
+    seq: e.seq,
+    source: redactText(e.source),
+    machine_id: redactText(e.machine_id),
+    occurred_at: e.occurred_at,
+    kind: redactText(e.kind),
+    name: redactText(e.name),
+    payload: (redactValue(e.payload) ?? {}) as Record<string, unknown>,
+    rebuilt: e.rebuilt === true,
+  };
+  for (const k of CONTRACT_OPTIONAL_TEXT) {
+    if (e[k] !== undefined && e[k] !== null) out[k] = redactText(e[k]!);
+  }
+  return out;
+}
+
+export type EventsFilter = {
+  producer_id?: string;
+  session?: string;
+  kind?: string;
+  limit?: number;
+};
+
+/** Stored events in chronological order (`byTime`), optionally filtered and capped, in ContractEvent shape. */
+export function eventsAnswer(store: EventStore, filter: EventsFilter = {}) {
+  let rows = byTime(store.allEvents());
+  if (filter.producer_id) rows = rows.filter((e) => e.producer_id === filter.producer_id);
+  if (filter.session) rows = rows.filter((e) => e.session_id === filter.session);
+  if (filter.kind) rows = rows.filter((e) => e.kind === filter.kind);
+  if (filter.limit !== undefined) rows = rows.slice(0, filter.limit);
+  return { events: rows.map(toContractEvent) };
+}
+
+export type AfterCursor = {
+  producer_id: string;
+  producer_epoch: number;
+  seq: number;
+  limit?: number;
+};
+
+/** Catch-up events for one producer strictly after `(producer_epoch, seq)`, ordered by `(producer_epoch, seq)` with no duplicates. */
+export function afterAnswer(store: EventStore, cursor: AfterCursor) {
+  const rows = store.allEvents()
+    .filter((e) =>
+      e.producer_id === cursor.producer_id
+      && (e.producer_epoch > cursor.producer_epoch || (e.producer_epoch === cursor.producer_epoch && e.seq > cursor.seq)))
+    .sort((a, b) => a.producer_epoch - b.producer_epoch || a.seq - b.seq);
+  const seen = new Set<string>();
+  const events: ContractEvent[] = [];
+  for (const e of rows) {
+    const key = `${e.producer_epoch}/${e.seq}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    events.push(toContractEvent(e));
+    if (cursor.limit !== undefined && events.length >= cursor.limit) break;
+  }
+  return { events };
+}
+
+export type ReadGap = Gap & { from: number; to: number };
+
+/** Open missing sequence ranges per producer and epoch, exposing both `{ from, to }` and `{ missing_from, missing_to }`. */
+export function gapsAnswer(store: EventStore, filter: { producer_id?: string } = {}) {
+  let rows = gapsOf(store).filter((g) => !g.disorder);
+  if (filter.producer_id) rows = rows.filter((g) => g.producer_id === filter.producer_id);
+  const gaps: ReadGap[] = rows.map((g) => ({
+    producer_id: redactText(g.producer_id),
+    producer_epoch: g.producer_epoch,
+    from: g.missing_from,
+    to: g.missing_to,
+    missing_from: g.missing_from,
+    missing_to: g.missing_to,
+    found_at: g.found_at,
+    disorder: g.disorder,
+    recovered_from: g.recovered_from,
+    recovered_to: g.recovered_to,
+  }));
+  return { gaps };
 }

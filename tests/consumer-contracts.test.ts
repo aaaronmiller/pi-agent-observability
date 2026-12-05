@@ -72,15 +72,36 @@ test("views: this component's events read in the views' form, and the tool field
   });
 });
 
-test("KNOWN DIFFERENCE D-2: views reads gaps as from and to, the contract names them missing_from and missing_to", async () => {
-  const rows = await adaptStore({ read: async () => [{ producer_id: "p", producer_epoch: 1, missing_from: 3, missing_to: 4 }] as any }).read("gaps");
-  expect(rows).toEqual([{ producer: "p", epoch: 1, from: undefined, to: undefined }]);
+test("views: gaps answer carries from and to alongside missing_from and missing_to, matching adaptStore", async () => {
+  const { store, ask } = world();
+  const prev = n;
+  ingestBatch(store, [ev("heartbeat", "2026-11-27T10:03:00.000Z", {}, { seq: prev + 3 })]);
+  n = prev + 3;
+  const g: any = await ask("gaps");
+  expect(g.gaps).toHaveLength(1);
+  expect(g.gaps[0]).toMatchObject({ producer_id: "p1", producer_epoch: 1, from: prev + 1, to: prev + 2, missing_from: prev + 1, missing_to: prev + 2 });
+  const rows = await adaptStore({ read: async () => g.gaps }).read("gaps");
+  expect(rows).toEqual([{ producer: "p1", epoch: 1, from: prev + 1, to: prev + 2 }]);
 });
 
-test("KNOWN DIFFERENCE D-3: views asks the events, after and gaps questions and reads agent.figures; the read interface offers none of them, and no producer sends agent.figures", async () => {
+test("views: events, after and gaps are now offered; D-3 remaining (no agent.figures) and D-4 (proposals, reviews, settings) stay pinned", async () => {
   const { ask } = world();
-  for (const q of ["events", "after", "gaps"]) expect(((await ask(q)) as any).error).toBe("unknown question");
-  await expect(contractStore(async () => ({})).read("events")).rejects.toThrow("offers no events question");
+  const evs: any = await ask("events");
+  expect(evs.question).toBe("events");
+  expect(evs.events.length).toBe(4);
+  const after: any = await ask("after", { producer_id: "p1", producer_epoch: "1", seq: String(evs.events[1].seq) });
+  expect(after.question).toBe("after");
+  expect(after.events.length).toBe(2);
+  const gaps: any = await ask("gaps");
+  expect(gaps.question).toBe("gaps");
+  expect(Array.isArray(gaps.gaps)).toBe(true);
+  for (const q of ["proposals", "reviews", "settings"]) expect(((await ask(q)) as any).error).toBe("unknown question");
+  // the adapter's contractStore now asks the real interface for events, after and gaps; only the questions this component does not offer stay held
+  await expect(contractStore(async () => ({})).read("events")).rejects.toThrow("without its events list");
+  await expect(contractStore(async () => ({})).read("proposals")).rejects.toThrow("offers no proposals question");
+  const real = contractStore(async (q, args) => ask(q, Object.fromEntries(Object.entries(args ?? {}).map(([k, v]) => [k, String(v)]))));
+  expect(((await real.read("events")) as any[]).length).toBe(4);
+  expect(((await real.read("after", { producer: "p1", epoch: 1, sequence: evs.events[1].seq })) as any[]).length).toBe(2);
   expect(EVENT_NAMES.some((e) => e.name === "agent.figures")).toBe(false);
   expect(EVENT_NAMES.some((e) => e.name === "status_header.figures")).toBe(true);
 });

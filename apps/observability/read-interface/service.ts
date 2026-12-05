@@ -8,10 +8,10 @@ import type { EventStore } from "../db.js";
 import { partVersions } from "../versions.js";
 import { hostAllowed } from "../access.js";
 import { toolReport } from "./tool-calls.js";
-import { agentFiguresAnswer, alertsAnswer, callsAnswer, coverageAnswer, outcomesAnswer, aggregateAnswer, aggregateUnavailable, sessionAnswer, skillEventsAnswer, stalledAnswer, utilizationAnswer, type Ctx } from "./answers.js";
+import { afterAnswer, agentFiguresAnswer, alertsAnswer, callsAnswer, coverageAnswer, eventsAnswer, gapsAnswer, outcomesAnswer, aggregateAnswer, aggregateUnavailable, sessionAnswer, skillEventsAnswer, stalledAnswer, utilizationAnswer, type Ctx } from "./answers.js";
 
 export const READ_INTERFACE_VERSION = "1";
-export const READ_QUESTIONS = ["session", "agent-figures", "alerts", "coverage", "calls", "utilization", "outcomes", "stalled", "tool-calls", "versions", "skill-events", "aggregate"] as const;
+export const READ_QUESTIONS = ["session", "agent-figures", "alerts", "coverage", "calls", "utilization", "outcomes", "stalled", "tool-calls", "versions", "skill-events", "aggregate", "events", "after", "gaps"] as const;
 
 export type ReadServiceOptions = {
   store: () => EventStore;
@@ -35,6 +35,34 @@ function tokenOk(given: string | null, token: string | null): boolean {
   if (!token || !given) return false;
   const a = Buffer.from(given), b = Buffer.from(token);
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function parsePositiveInt(raw: string | null, name: string): { ok: true; value: number | undefined } | { ok: false; error: string } {
+  if (raw === null) return { ok: true, value: undefined };
+  if (!/^\d+$/.test(raw)) return { ok: false, error: `${name} must be a positive integer` };
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < 1) return { ok: false, error: `${name} must be a positive integer` };
+  return { ok: true, value: n };
+}
+
+function parseNonNegInt(raw: string | null, name: string): { ok: true; value: number } | { ok: false; error: string } {
+  if (raw === null || raw === "") return { ok: false, error: `${name} is required and must be a non-negative integer` };
+  if (!/^\d+$/.test(raw)) return { ok: false, error: `${name} must be a non-negative integer` };
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < 0) return { ok: false, error: `${name} must be a non-negative integer` };
+  return { ok: true, value: n };
+}
+
+function parseAfterCursor(params: URLSearchParams) {
+  const producer_id = params.get("producer_id");
+  if (producer_id === null || producer_id.trim() === "") return { ok: false as const, error: "producer_id is required" };
+  const epoch = parseNonNegInt(params.get("producer_epoch"), "producer_epoch");
+  if (!epoch.ok) return epoch;
+  const seq = parseNonNegInt(params.get("seq"), "seq");
+  if (!seq.ok) return seq;
+  const lim = parsePositiveInt(params.get("limit"), "limit");
+  if (!lim.ok) return lim;
+  return { ok: true as const, cursor: { producer_id, producer_epoch: epoch.value, seq: seq.value, limit: lim.value } };
 }
 
 export function createReadService(o: ReadServiceOptions) {
@@ -71,7 +99,27 @@ export function createReadService(o: ReadServiceOptions) {
           case "skill-events": return json({ ...base, ...skillEventsAnswer(store, url.searchParams.get("skill") ?? undefined) });
           case "alerts": return json({ ...base, ...alertsAnswer(store) });
           case "coverage": return json({ ...base, ...coverageAnswer(store, ctx) });
-          default: return json({ ...base, ...callsAnswer(store, { session: s || undefined, task: url.searchParams.get("task") ?? undefined, attempt: url.searchParams.get("attempt") ?? undefined }, ctx) });
+          case "events": {
+            const lim = parsePositiveInt(url.searchParams.get("limit"), "limit");
+            if (!lim.ok) return json({ error: lim.error }, 400);
+            return json({
+              ...base,
+              ...eventsAnswer(store, {
+                producer_id: url.searchParams.get("producer_id") || undefined,
+                session: s || undefined,
+                kind: url.searchParams.get("kind") || undefined,
+                limit: lim.value,
+              }),
+            });
+          }
+          case "after": {
+            const cur = parseAfterCursor(url.searchParams);
+            if (!cur.ok) return json({ error: cur.error }, 400);
+            return json({ ...base, ...afterAnswer(store, cur.cursor) });
+          }
+          case "gaps": return json({ ...base, ...gapsAnswer(store, { producer_id: url.searchParams.get("producer_id") || undefined }) });
+          case "calls": return json({ ...base, ...callsAnswer(store, { session: s || undefined, task: url.searchParams.get("task") ?? undefined, attempt: url.searchParams.get("attempt") ?? undefined }, ctx) });
+          default: return json({ error: "unknown question" }, 404);
         }
       } catch (e) {
         return json({ ...base, state: "unavailable", reason: `store could not be read: ${(e as Error).message.slice(0, 120)}`, readings: [] });

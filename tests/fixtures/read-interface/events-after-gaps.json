@@ -1,0 +1,414 @@
+{
+  "note": "Shared fixture of the events read interface (events, after, gaps). Kept in pi-agent-observability; the views read it from there too. `answers` are what the real read service answered for `ingest`; tests/read-fixture-shared.test.ts fails if the real service answers differently. The machine_id of the events component's own record (producer_id events-intake) is host-derived and is set to machine-a here and in the check.",
+  "now": "2026-12-02T12:00:10.000Z",
+  "ingested_at": "2026-12-02T12:00:06.000Z",
+  "ingest": [
+    {
+      "envelope_version": "1",
+      "producer_id": "producer-a",
+      "producer_epoch": 1,
+      "seq": 1,
+      "source": "harness-a",
+      "machine_id": "machine-a",
+      "occurred_at": "2026-12-02T12:00:01.000Z",
+      "kind": "gate",
+      "name": "session_start",
+      "session_id": "session-1",
+      "payload": {
+        "seq": 1
+      },
+      "harness": "harness-a",
+      "project_id": "project-a",
+      "task_id": "task-1"
+    },
+    {
+      "envelope_version": "1",
+      "producer_id": "producer-a",
+      "producer_epoch": 1,
+      "seq": 2,
+      "source": "harness-a",
+      "machine_id": "machine-a",
+      "occurred_at": "2026-12-02T12:00:02.000Z",
+      "kind": "gate",
+      "name": "gate_check",
+      "session_id": "session-1",
+      "payload": {
+        "seq": 2
+      }
+    },
+    {
+      "envelope_version": "1",
+      "producer_id": "producer-a",
+      "producer_epoch": 1,
+      "seq": 4,
+      "source": "harness-a",
+      "machine_id": "machine-a",
+      "occurred_at": "2026-12-02T12:00:04.000Z",
+      "kind": "gate",
+      "name": "gate_check",
+      "session_id": "session-1",
+      "payload": {
+        "seq": 4
+      }
+    },
+    {
+      "envelope_version": "1",
+      "producer_id": "producer-a",
+      "producer_epoch": 2,
+      "seq": 0,
+      "source": "harness-a",
+      "machine_id": "machine-a",
+      "occurred_at": "2026-12-02T12:00:05.000Z",
+      "kind": "gate",
+      "name": "gate_check",
+      "session_id": "session-1",
+      "payload": {
+        "seq": 0
+      }
+    },
+    {
+      "envelope_version": "1",
+      "producer_id": "producer-b",
+      "producer_epoch": 1,
+      "seq": 1,
+      "source": "harness-a",
+      "machine_id": "machine-a",
+      "occurred_at": "2026-12-02T12:00:03.000Z",
+      "kind": "gate",
+      "name": "session_start",
+      "session_id": "session-2",
+      "payload": {
+        "seq": 1
+      }
+    }
+  ],
+  "answers": [
+    {
+      "path": "/read/events",
+      "body": {
+        "interface_version": "1",
+        "question": "events",
+        "answered_at": "2026-12-02T12:00:10.000Z",
+        "events": [
+          {
+            "envelope_version": "1",
+            "producer_id": "producer-a",
+            "producer_epoch": 1,
+            "seq": 1,
+            "source": "harness-a",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:01.000Z",
+            "kind": "gate",
+            "name": "session_start",
+            "payload": {
+              "seq": 1
+            },
+            "rebuilt": false,
+            "harness": "harness-a",
+            "session_id": "session-1",
+            "project_id": "project-a",
+            "task_id": "task-1"
+          },
+          {
+            "envelope_version": "1",
+            "producer_id": "producer-a",
+            "producer_epoch": 1,
+            "seq": 2,
+            "source": "harness-a",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:02.000Z",
+            "kind": "gate",
+            "name": "gate_check",
+            "payload": {
+              "seq": 2
+            },
+            "rebuilt": false,
+            "session_id": "session-1"
+          },
+          {
+            "envelope_version": "1",
+            "producer_id": "producer-b",
+            "producer_epoch": 1,
+            "seq": 1,
+            "source": "harness-a",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:03.000Z",
+            "kind": "gate",
+            "name": "session_start",
+            "payload": {
+              "seq": 1
+            },
+            "rebuilt": false,
+            "session_id": "session-2"
+          },
+          {
+            "envelope_version": "1",
+            "producer_id": "producer-a",
+            "producer_epoch": 1,
+            "seq": 4,
+            "source": "harness-a",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:04.000Z",
+            "kind": "gate",
+            "name": "gate_check",
+            "payload": {
+              "seq": 4
+            },
+            "rebuilt": false,
+            "session_id": "session-1"
+          },
+          {
+            "envelope_version": "1",
+            "producer_id": "producer-a",
+            "producer_epoch": 2,
+            "seq": 0,
+            "source": "harness-a",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:05.000Z",
+            "kind": "gate",
+            "name": "gate_check",
+            "payload": {
+              "seq": 0
+            },
+            "rebuilt": false,
+            "session_id": "session-1"
+          },
+          {
+            "envelope_version": "1",
+            "producer_id": "events-intake",
+            "producer_epoch": 1,
+            "seq": 0,
+            "source": "events-intake",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:06.000Z",
+            "kind": "risk",
+            "name": "gap.found",
+            "payload": {
+              "producer_id": "producer-a",
+              "producer_epoch": 1,
+              "missing_from": 3,
+              "missing_to": 3
+            },
+            "rebuilt": false
+          }
+        ]
+      }
+    },
+    {
+      "path": "/read/after?producer_id=producer-a&producer_epoch=1&seq=1",
+      "body": {
+        "interface_version": "1",
+        "question": "after",
+        "answered_at": "2026-12-02T12:00:10.000Z",
+        "events": [
+          {
+            "envelope_version": "1",
+            "producer_id": "producer-a",
+            "producer_epoch": 1,
+            "seq": 2,
+            "source": "harness-a",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:02.000Z",
+            "kind": "gate",
+            "name": "gate_check",
+            "payload": {
+              "seq": 2
+            },
+            "rebuilt": false,
+            "session_id": "session-1"
+          },
+          {
+            "envelope_version": "1",
+            "producer_id": "producer-a",
+            "producer_epoch": 1,
+            "seq": 4,
+            "source": "harness-a",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:04.000Z",
+            "kind": "gate",
+            "name": "gate_check",
+            "payload": {
+              "seq": 4
+            },
+            "rebuilt": false,
+            "session_id": "session-1"
+          },
+          {
+            "envelope_version": "1",
+            "producer_id": "producer-a",
+            "producer_epoch": 2,
+            "seq": 0,
+            "source": "harness-a",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:05.000Z",
+            "kind": "gate",
+            "name": "gate_check",
+            "payload": {
+              "seq": 0
+            },
+            "rebuilt": false,
+            "session_id": "session-1"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/read/after?producer_id=producer-a&producer_epoch=1&seq=4",
+      "body": {
+        "interface_version": "1",
+        "question": "after",
+        "answered_at": "2026-12-02T12:00:10.000Z",
+        "events": [
+          {
+            "envelope_version": "1",
+            "producer_id": "producer-a",
+            "producer_epoch": 2,
+            "seq": 0,
+            "source": "harness-a",
+            "machine_id": "machine-a",
+            "occurred_at": "2026-12-02T12:00:05.000Z",
+            "kind": "gate",
+            "name": "gate_check",
+            "payload": {
+              "seq": 0
+            },
+            "rebuilt": false,
+            "session_id": "session-1"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/read/gaps",
+      "body": {
+        "interface_version": "1",
+        "question": "gaps",
+        "answered_at": "2026-12-02T12:00:10.000Z",
+        "gaps": [
+          {
+            "producer_id": "producer-a",
+            "producer_epoch": 1,
+            "from": 3,
+            "to": 3,
+            "missing_from": 3,
+            "missing_to": 3,
+            "found_at": "2026-12-02T12:00:06.000Z",
+            "disorder": false,
+            "recovered_from": null,
+            "recovered_to": null
+          }
+        ]
+      }
+    }
+  ],
+  "unavailable": [
+    {
+      "path": "/read/events",
+      "body": {
+        "interface_version": "1",
+        "question": "events",
+        "answered_at": "2026-12-02T12:00:10.000Z",
+        "state": "unavailable",
+        "reason": "store could not be read: store offline",
+        "readings": []
+      }
+    },
+    {
+      "path": "/read/after?producer_id=producer-a&producer_epoch=1&seq=1",
+      "body": {
+        "interface_version": "1",
+        "question": "after",
+        "answered_at": "2026-12-02T12:00:10.000Z",
+        "state": "unavailable",
+        "reason": "store could not be read: store offline",
+        "readings": []
+      }
+    },
+    {
+      "path": "/read/gaps",
+      "body": {
+        "interface_version": "1",
+        "question": "gaps",
+        "answered_at": "2026-12-02T12:00:10.000Z",
+        "state": "unavailable",
+        "reason": "store could not be read: store offline",
+        "readings": []
+      }
+    }
+  ],
+  "views_form": {
+    "events": [
+      [
+        "producer-a",
+        1,
+        1,
+        "session_start"
+      ],
+      [
+        "producer-a",
+        1,
+        2,
+        "gate_check"
+      ],
+      [
+        "producer-b",
+        1,
+        1,
+        "session_start"
+      ],
+      [
+        "producer-a",
+        1,
+        4,
+        "gate_check"
+      ],
+      [
+        "producer-a",
+        2,
+        0,
+        "gate_check"
+      ],
+      [
+        "events-intake",
+        1,
+        0,
+        "gap.found"
+      ]
+    ],
+    "after": {
+      "cursor": {
+        "producer": "producer-a",
+        "epoch": 1,
+        "sequence": 1
+      },
+      "events": [
+        [
+          "producer-a",
+          1,
+          2,
+          "gate_check"
+        ],
+        [
+          "producer-a",
+          1,
+          4,
+          "gate_check"
+        ],
+        [
+          "producer-a",
+          2,
+          0,
+          "gate_check"
+        ]
+      ]
+    },
+    "gaps": [
+      {
+        "producer": "producer-a",
+        "epoch": 1,
+        "from": 3,
+        "to": 3
+      }
+    ]
+  }
+}
