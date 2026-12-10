@@ -50,7 +50,7 @@ bash adapters/install.sh --all --dry-run
 Each adapter script:
 1. Reads the hook payload: Claude Code and Hermes send it on **stdin**; Codex passes it as the **last argument**
 2. Normalizes to the canonical **ObsEventEnvelope** format
-3. Builds the event envelope (`adapters/shared/envelope-form.ts`), puts it in the local capture buffer, and POSTs it to `http://127.0.0.1:43190/events` with the token in a request header
+3. Builds the event envelope (`adapters/shared/envelope-form.ts`), puts it in the local capture buffer, and returns. A Claude Code hook never sends anything itself: it starts `adapters/drain.ts` detached (unless one is running or cooling down), and that background drainer POSTs the buffer to `http://127.0.0.1:43190/events` with the token in a request header
 
 The server treats all events the same regardless of source — pool and agent_name distinguish them.
 
@@ -138,6 +138,8 @@ adapters/
 
 - Every event is sent in the version "1" envelope of the events part with one of seven kinds (`gate`, `steering`, `recovery`, `delegation`, `risk`, `discovery`, `placement`); the sixteen harness event types each map to one kind and name (`shared/vocabulary.ts`).
 - Events wait in an owner-only local capture buffer (folders 0700, files 0600, links refused) until the events part has taken them, so a stopped part loses nothing and a full buffer records a loss instead of blocking the agent.
+- Only events the store's receipt says it took leave the buffer (`judgeAnswer` in `shared/obs-client.ts`). A store that answers 200 and refuses the batch (the older intake answers `{"ingested":0,"rejected":[...]}`) leaves the whole backlog in place; the drainer gives up after three such answers and hooks leave it alone for `OBS_DRAIN_COOLDOWN_MS` (60 s).
+- Drainer settings: `OBS_DRAIN_LINGER_MS` (15 s watched after the buffer empties), `OBS_DRAIN_MAX_MS` (10 min per drainer), `OBS_DRAIN_REQUEST_MS` (30 s per batch), `OBS_DRAIN_COOLDOWN_MS`. `OBS_HOOK_SEND_DEADLINE_MS` set above zero puts the old in-hook send back, with that deadline, for a store on this machine. The store behind a tunnel answers a cold connection in 70 to 150 ms, so the old 30 ms in-hook deadline never delivered through it (2026-12-10).
 - No prompt, reply, tool argument, tool result or file path is sent unless `OBS_PAYLOAD_CAPTURE=on`; with it on, key-shaped values and home folder names are still removed first. Events carry a locator (`harness:session#position`) that points at the harness's own log instead of a copy.
 - The token is read from the environment and travels only in a request header, never in an address.
 - `import-pi-sessions.ts` rebuilds sessions from the harness logs as pointers, with gaps recorded, through the same envelope.

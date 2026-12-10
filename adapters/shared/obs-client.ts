@@ -254,8 +254,14 @@ export class ObsClient {
     await this.sendOnce(Infinity);
   }
 
-  /** One send of up to 50 waiting events. `stopAt` (a clock time in ms) caps how long the request may take. */
-  private async sendOnce(stopAt: number): Promise<"empty" | "ok" | "failed"> {
+  /** One bounded send for a background drainer: upkeep, then one request of up to 50 events that may take `requestMs` (the store's insert time grows with its size). */
+  async step(requestMs = 5000): Promise<"empty" | "ok" | "failed"> {
+    this.upkeep(10);
+    return this.sendOnce(Date.now() + requestMs, requestMs);
+  }
+
+  /** One send of up to 50 waiting events. `stopAt` (a clock time in ms) caps how long the request may take, and so does `capMs` (5 s unless a drainer asks for more). */
+  private async sendOnce(stopAt: number, capMs = 5000): Promise<"empty" | "ok" | "failed"> {
     if (this.isFlushing) return "failed";
     this.isFlushing = true;
     this.emittedSinceFlush = 0;
@@ -267,10 +273,14 @@ export class ObsClient {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (this.token) headers["Authorization"] = `Bearer ${this.token}`;
       // An unreachable host can hold a connect for over a minute; fail fast and let backoff retry. A hook with a deadline gives the request only what is left of it.
-      const allowed = Math.max(1, Math.min(5000, stopAt - Date.now()));
+      const allowed = Math.max(1, Math.min(capMs, stopAt - Date.now()));
       const res = await fetch(`${target.url}/events`, { method: "POST", headers, body: JSON.stringify(batch), signal: AbortSignal.timeout(allowed) });
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-      this.buffer.ack(batch);
+      // A 200 is not a receipt: only the events the store's answer says it took leave the buffer (see judgeAnswer).
+      const verdict = judgeAnswer(batch, await res.text());
+      if (verdict.taken.length === 0) throw new Error(verdict.note);
+      if (verdict.note) console.error(`[obs-client] ${verdict.note}`);
+      this.buffer.ack(verdict.taken);
       this.consecutiveFailures = 0;
       this.backoffMs = 250;
       return "ok";
@@ -314,6 +324,35 @@ export class ObsClient {
       void this.flush();
     }, this.emittedSinceFlush >= 10 ? 0 : this.backoffMs);
   }
+}
+
+/**
+ * What a store's answer to one POST /events says it took, so the buffer drops only those events.
+ * Before this, any 200 acknowledged the whole batch: a store that answered 200 and refused every event (the Big Surface
+ * store of 2026-11-22 refuses the versioned envelope with `{"ingested":0,"rejected":[...]}`) made the buffer discard them (2026-12-10).
+ *
+ * - Intake answer `{accepted, ignored, refused:[{index,...}]}`: an event the store refused one by one is recorded by the store as a
+ *   refusal and a resend cannot change it, so it leaves the buffer with the accepted ones. A batch of which nothing was
+ *   accepted or ignored is not taken at all: that is the store refusing this producer, which a later fix of the store may mend.
+ * - Older answer `{ingested, rejected:[...]}`: taken only when every event was ingested; the rejected ids cannot be matched to events.
+ * - Any other answer: nothing is taken.
+ */
+export function judgeAnswer(batch: Record<string, any>[], bodyText: string): { taken: Record<string, any>[]; note: string } {
+  let a: any;
+  try { a = JSON.parse(bodyText); } catch { return { taken: [], note: "store answered 200 without a readable receipt; events kept" }; }
+  if (a && typeof a === "object" && typeof a.accepted === "number" && Array.isArray(a.refused)) {
+    const ignored = typeof a.ignored === "number" ? a.ignored : 0;
+    if (a.accepted + ignored === 0) {
+      const why = [...new Set<string>(a.refused.map((r: any) => String(r?.refusal_reason ?? "unknown")))].join(", ");
+      return { taken: [], note: `store refused the whole batch of ${batch.length} (${why || "no reason given"}); events kept` };
+    }
+    return { taken: batch, note: a.refused.length ? `store refused ${a.refused.length} of ${batch.length} events one by one; it has recorded them` : "" };
+  }
+  if (a && typeof a === "object" && typeof a.ingested === "number" && Array.isArray(a.rejected)) {
+    if (a.rejected.length === 0 && a.ingested === batch.length) return { taken: batch, note: "" };
+    return { taken: [], note: `store runs the older intake: it took ${a.ingested} of ${batch.length} and rejected ${a.rejected.length}; events kept` };
+  }
+  return { taken: [], note: "store answered 200 with an answer this client does not know; events kept" };
 }
 
 /** Minimal UUID v4 generator (no crypto dependency in all runtimes). */

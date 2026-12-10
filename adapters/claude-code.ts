@@ -3,7 +3,7 @@
  * Claude Code Observability Adapter
  *
  * A hook script that Claude Code invokes for lifecycle events. It reads the hook JSON from stdin,
- * normalizes it to ObsEvent format, and POSTs it to the observability server.
+ * normalizes it to ObsEvent format, appends it to the capture buffer and starts a background drainer that POSTs it to the observability server.
  *
  * Claude Code starts a fresh process for every hook, so nothing is kept in memory between events:
  * each call rebuilds the session from the payload, and model and token usage are read from the tail
@@ -28,10 +28,16 @@ import { readTailNoFollow } from "./shared/safe-fs";
 import { cutAtBoundary } from "./shared/redact";
 import { ObsClient, type SessionInfo } from "./shared/obs-client.ts";
 import { sessionClassOf } from "./shared/envelope-form.ts";
+import { startDrainer } from "./shared/drainer.ts";
+import { defaultProducerState } from "./shared/producer-state.ts";
+import { join } from "node:path";
 
 const RESULT_TEXT_MAX = 2000;
-/** A hook never waits longer than this for the store: the send is best effort and what is not taken stays in the buffer for the next hook (review 4, finding 2). */
-const SEND_DEADLINE_MS = Number(process.env.OBS_HOOK_SEND_DEADLINE_MS) > 0 ? Number(process.env.OBS_HOOK_SEND_DEADLINE_MS) : 30; // the variable is for tests that check delivery rather than the deadline
+/**
+ * By default a hook sends nothing itself: it appends to the buffer and starts a background drainer (shared/drainer.ts).
+ * OBS_HOOK_SEND_DEADLINE_MS (> 0) turns on the older in-hook send with that many milliseconds, for a store on this machine and for tests.
+ */
+const INLINE_SEND_MS = Number(process.env.OBS_HOOK_SEND_DEADLINE_MS) > 0 ? Number(process.env.OBS_HOOK_SEND_DEADLINE_MS) : 0;
 const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
 
 interface TranscriptTail {
@@ -122,7 +128,13 @@ async function main() {
       });
   }
 
-  await client.drain(SEND_DEADLINE_MS);
+  if (INLINE_SEND_MS > 0) {
+    await client.drain(INLINE_SEND_MS); // opt-in, for a store on this machine and for tests of delivery
+  } else {
+    // The default: append (done above) and leave. A detached drainer sends from the buffer, so a store behind a tunnel gets every event
+    // and the hook never waits (the old 30 ms in-hook deadline was shorter than a tunnel round trip, 2026-12-10).
+    startDrainer(join(import.meta.dir, "drain.ts"), defaultProducerState().dir);
+  }
 }
 
 /**

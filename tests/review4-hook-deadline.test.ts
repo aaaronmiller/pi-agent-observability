@@ -43,20 +43,25 @@ test("drain with a deadline and a dead port makes one try and returns at once", 
 
 test("the Claude Code hook ends with the server silent (before the fix it never ended), and the events stay buffered", async () => {
   const d = dir();
-  const { srv, arrived, gone } = silentServer();
+  const { srv, count } = silentServer();
+  const stateDir = join(d, "state", "local");
   try {
     const env = testEnv(d, { OBS_SERVER_URL: `http://127.0.0.1:${srv.port}`, OBS_HOOK_TIMING: "1" });
     const p = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "adapters/claude-code.ts")], { stdin: Bun.file(join(import.meta.dir, "fixtures/hooks/claude-tool.json")), stdout: "pipe", stderr: "pipe", env });
+    const t0 = Date.now();
     const done = await Promise.race([p.exited, Bun.sleep(25_000).then(() => "hung")]);
     if (done === "hung") p.kill();
     expect(done).toBe(0);
-    // The default deadline is 30 ms, so the request is cut within moments of arriving; a 5 s request timeout (or a longer deadline) would show here.
-    // Two clock readings of the server's own, so the machine's load while the hook starts does not enter into it.
-    await until(async () => gone.length > 0, 10_000);
-    expect(gone[0] - arrived[0]).toBeLessThan(2500);
-    const bufDir = join(d, "state", "local", "capture-buffer");
+    // By default the hook makes no request of its own: it appends and starts the background drainer, so it ends well before any request could.
+    expect(Date.now() - t0).toBeLessThan(5000);
+    const bufDir = join(stateDir, "capture-buffer");
     expect(existsSync(bufDir)).toBe(true);
     const file = readdirSync(bufDir).find((f) => f.endsWith(".ndjson"))!;
     expect(readFileSync(join(bufDir, file), "utf8").trim().split("\n").length).toBeGreaterThanOrEqual(1);
+    // The drainer, not the hook, makes the request; it records itself so the next hook does not start another.
+    await until(async () => count() > 0, 10_000);
+    const rec = JSON.parse(readFileSync(join(stateDir, "drainer", "state.json"), "utf8").split("\n")[0]);
+    expect(rec.pid).toBeGreaterThan(0);
+    try { process.kill(rec.pid, "SIGKILL"); } catch { /* it already ended */ }
   } finally { srv.stop(true); }
 }, 60_000);
