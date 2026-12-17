@@ -10,6 +10,7 @@ import { envFromFile } from "../adapters/shared/env-file.ts";
 import { loopbackIntake } from "../adapters/shared/loopback.ts";
 import { redactValue, redactText } from "../adapters/shared/redact.ts";
 import { CaptureBuffer } from "../adapters/shared/buffer.ts";
+import { judgeAnswer } from "../adapters/shared/obs-client.ts";
 import { defaultProducerState } from "../adapters/shared/producer-state.ts";
 import {
   truncateToBytes,
@@ -259,9 +260,11 @@ class EventQueue {
         throw new Error(`HTTP error ${response.status}: ${response.statusText}`);
       }
 
-      // The store took them: only now do they leave the buffer
-      this.buffer.ack(batch);
-      this.pending = Math.max(0, this.pending - batch.length);
+      // A 200 is not a receipt (2026-12-17): only the events the store's answer accounts for leave the buffer, as in the adapters' client.
+      const verdict = judgeAnswer(batch, await response.text());
+      if (verdict.taken.length === 0) throw new Error(verdict.note);
+      this.buffer.ack(verdict.taken);
+      this.pending = Math.max(0, this.pending - verdict.taken.length);
       this.consecutiveFailures = 0;
       this.backoffMs = 250;
       this.circuitOpenUntil = 0;

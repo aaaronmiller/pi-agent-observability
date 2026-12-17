@@ -335,6 +335,7 @@ export class ObsClient {
  * - Intake answer `{accepted, ignored, refused:[{index,...}]}`: an event the store refused one by one is recorded by the store as a
  *   refusal and a resend cannot change it, so it leaves the buffer with the accepted ones. A batch of which nothing was
  *   accepted or ignored is not taken at all: that is the store refusing this producer, which a later fix of the store may mend.
+ *   An answer that does not account for every event of the batch is no receipt: nothing is taken.
  * - Older answer `{ingested, rejected:[...]}`: taken only when every event was ingested; the rejected ids cannot be matched to events.
  * - Any other answer: nothing is taken.
  */
@@ -343,6 +344,15 @@ export function judgeAnswer(batch: Record<string, any>[], bodyText: string): { t
   try { a = JSON.parse(bodyText); } catch { return { taken: [], note: "store answered 200 without a readable receipt; events kept" }; }
   if (a && typeof a === "object" && typeof a.accepted === "number" && Array.isArray(a.refused)) {
     const ignored = typeof a.ignored === "number" ? a.ignored : 0;
+    // The receipt must account for every event sent, each exactly once (2026-12-17): `{"accepted":1,"ignored":0,"refused":[]}` for a
+    // batch of 50 used to acknowledge all 50. The counts are whole and not negative, every refusal names a different event of this
+    // batch, and together they make the batch. Otherwise nothing is taken and the batch is sent again; the store ignores a repeat.
+    const whole = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0;
+    const refusedAt = new Set<unknown>(a.refused.map((r: any) => r?.index));
+    const refusedKnown = refusedAt.size === a.refused.length && [...refusedAt].every((i) => whole(i) && (i as number) < batch.length);
+    if (!whole(a.accepted) || !whole(ignored) || !refusedKnown || a.accepted + ignored + a.refused.length !== batch.length) {
+      return { taken: [], note: `store's receipt does not account for the batch of ${batch.length} (accepted ${a.accepted}, ignored ${ignored}, refused ${a.refused.length}); events kept` };
+    }
     if (a.accepted + ignored === 0) {
       const why = [...new Set<string>(a.refused.map((r: any) => String(r?.refusal_reason ?? "unknown")))].join(", ");
       return { taken: [], note: `store refused the whole batch of ${batch.length} (${why || "no reason given"}); events kept` };
