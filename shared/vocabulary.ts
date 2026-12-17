@@ -91,7 +91,7 @@ export const LEGACY_TYPES: Record<string, { kind: Kind; name: string }> = {
 
 /**
  * Event types the hook adapters emit beyond the sixteen above (2026-12-16). They are kept apart so the older list stays the
- * record of what every harness sends; these two exist only where the harness has a hook for them (Claude Code and Codex today).
+ * record of what every harness sends; these two exist only where the harness has a hook for them (two of the harnesses today; adapters/README.md names them).
  */
 export const ADAPTER_TYPES: Record<string, { kind: Kind; name: string }> = {
   permission_request: { kind: "gate", name: "permission.request" },
