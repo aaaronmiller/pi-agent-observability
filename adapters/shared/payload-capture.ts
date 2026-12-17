@@ -14,6 +14,8 @@ const CONTENT_KEYS = new Set([
   "prompt", "text", "thinking", "content_text", "args", "tool_input", "tool_response", "system_prompt", "system_prompt_options",
   "custom_prompt", "append_system_prompt", "context_files", "skills", "details_summary_text", "summary_preview", "error_message",
   "message", "session_file", "previous_session_file", "data", "last_assistant_message", "input_messages", "stderr", "stdout", "command",
+  // A notice's title is free text written by the harness and can carry prompt or file content, like its message (commit review, 2026-12-16).
+  "title",
 ]);
 
 export function stripContent(payload: Record<string, unknown>): Record<string, unknown> {

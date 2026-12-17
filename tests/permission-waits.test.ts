@@ -63,11 +63,21 @@ test("a permission prompt and the notices that a session waits reach the store a
   const waits = gates.filter((e) => e.name === "operator.wait").map((e) => `${e.payload.wait_kind}:${e.payload.notification_type}`).sort();
   expect(waits).toEqual(["idle:idle_prompt", "permission:permission_prompt", "permission:unstated"]);
 
+  // Payload capture is off here: the notice's title and message are free text from the harness and must not reach the store (commit review, 2026-12-16).
+  for (const w of gates.filter((e) => e.name === "operator.wait")) {
+    expect(w.payload.title).toBeUndefined();
+    expect(w.payload.message).toBeUndefined();
+    expect(w.payload.payload_captured).toBe(false);
+    expect(JSON.stringify(w)).not.toMatch(/Permission needed|needs your permission|waiting for your input/);
+  }
+
   const all = (await store.events("limit=100")).filter((e) => e.session_id === "cc-permission-0001");
   expect(all.filter((e) => e.name === "tool.start").length).toBe(0); // a permission prompt is not a tool start (it used to fall through to one)
   const plain = all.filter((e) => e.name === "custom.event");
   expect(plain.length).toBe(1);
   expect(plain[0]).toMatchObject({ kind: "discovery", payload: { custom_type: "notification", notification_type: "auth_success" } });
+  expect(JSON.stringify(plain[0])).not.toContain("Signed in");
+  expect(JSON.stringify(all)).not.toMatch(/Permission needed|needs your permission|waiting for your input|rm -rf/);
   await drainerGone(dir);
 }, 120_000);
 
@@ -80,3 +90,9 @@ test("with payload capture on, the permission prompt carries what was asked, red
   expect(withArgs[0].payload.args.command).toBe("rm -rf node_modules");
   await drainerGone(dir);
 }, 120_000);
+
+test("stripContent drops a notice's title and message when capture is off, and envelope form applies it to operator_wait", () => {
+  const out: any = toEnvelopeForm({ type: "operator_wait", ts: "2026-12-16T10:00:00.000Z", session_id: "s1", seq: 1,
+    payload: { wait_kind: "permission", notification_type: "permission_prompt", title: "Permission needed for /secret/path", message: "Claude needs your permission to read notes" } }, "claude-code");
+  expect(out.payload).toEqual({ wait_kind: "permission", notification_type: "permission_prompt", payload_captured: false });
+});

@@ -90,9 +90,12 @@ export async function startStore(dir: string, extra: Record<string, string> = {}
       for (const e of body.events ?? []) out.push(e);
       return out;
     },
+    /** How many events the store holds, asked of its read interface (the newest one plus the count of older ones). */
     async total(): Promise<number> {
-      const h: any = await (await fetch(`${url}/health`, { headers: auth })).json();
-      return h.events_total ?? h.events ?? -1;
+      const res = await fetch(`${url}/read/events?order=newest&limit=1`, { headers: auth });
+      if (!res.ok) throw new Error(`read interface answered ${res.status}`);
+      const body: any = await res.json();
+      return (body.events?.length ?? 0) + (body.older_events ?? 0);
     },
   };
 }
