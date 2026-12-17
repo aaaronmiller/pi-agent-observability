@@ -11,7 +11,7 @@
  *
  * Install: add this command under each hook point in <home>/.claude/settings.json (adapters/install.sh does it):
  *
- *   "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "Stop", "SessionEnd":
+ *   "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Notification", "PreCompact", "Stop", "SessionEnd":
  *     [{ "matcher": "", "hooks": [{ "type": "command", "command": "bun run /path/to/adapters/claude-code.ts", "timeout": 5 }] }]
  *
  * Environment:
@@ -117,6 +117,32 @@ async function main() {
     case "SessionEnd":
       client.emit("session_shutdown", { reason: event.reason || "quit" });
       break;
+    case "PermissionRequest": {
+      // A permission prompt is about to be shown: the session waits on its operator. The wait is over at the next event of the
+      // session (the tool starts after an allow; the turn goes on or ends after a deny). Nothing is printed, so the prompt is shown as usual.
+      const { args, truncated } = truncateArgs(event.tool_input || {});
+      client.emit("permission_request", {
+        wait_kind: "permission",
+        tool_name: event.tool_name || "",
+        ...(event.tool_use_id ? { tool_call_id: event.tool_use_id } : {}),
+        permission_mode: event.permission_mode || "",
+        suggestions: Array.isArray(event.permission_suggestions) ? event.permission_suggestions.length : 0,
+        args,
+        args_truncated: truncated,
+      });
+      break;
+    }
+    case "Notification": {
+      // Claude Code raises a notice when it needs the operator: a permission prompt, a prompt left idle, a question from a tool.
+      // Those are waits (kind gate); any other notice (a sign-in that worked, a type this adapter does not know) is kept as a plain event.
+      const type = typeof event.notification_type === "string" ? event.notification_type : "";
+      const message = typeof event.message === "string" ? cutAtBoundary(event.message, RESULT_TEXT_MAX).text : "";
+      const title = typeof event.title === "string" ? event.title.slice(0, 200) : "";
+      const wait = waitKindOf(type, message);
+      if (wait) client.emit("operator_wait", { wait_kind: wait, notification_type: type || "unstated", title, message });
+      else client.emit("custom", { custom_type: "notification", notification_type: type || "unstated", data: { title, message } });
+      break;
+    }
     default:
       if (!event.tool_name) return;
       const { args, truncated } = truncateArgs(event.tool_input || {});
@@ -178,6 +204,20 @@ function sessionFor(event: any, tail: TranscriptTail): SessionInfo {
     provider: "anthropic",
     model: tail.model || (typeof event.model === "string" ? event.model : event.model?.id) || "",
   };
+}
+
+/**
+ * What a Claude Code notice says the session is waiting for, or null when it is not a wait. Older versions send no
+ * notification_type, so the two standard messages are read instead; anything else is not taken for a wait.
+ */
+export function waitKindOf(type: string, message: string): "permission" | "idle" | "input" | null {
+  if (type === "permission_prompt") return "permission";
+  if (type === "idle_prompt") return "idle";
+  if (type === "elicitation_dialog") return "input";
+  if (type) return null;
+  if (/needs your permission/i.test(message)) return "permission";
+  if (/waiting for your input/i.test(message)) return "idle";
+  return null;
 }
 
 function startReason(source: string | undefined): string {

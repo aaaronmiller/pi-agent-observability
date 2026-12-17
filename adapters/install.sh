@@ -115,7 +115,7 @@ obs_entry = {
 }
 
 # Add to each hook point if not already present
-for hook_point in ['SessionStart', 'UserPromptSubmit', 'PreCompact', 'Stop']:
+for hook_point in ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PermissionRequest', 'Notification', 'PreCompact', 'Stop', 'SessionEnd']:
     existing = hooks.get(hook_point, [])
     # Check if obs hook already registered
     already = False
@@ -154,7 +154,7 @@ print('Merged hooks into Claude Code settings')
 
   cp "$settings" "${settings}.obs-backup-$(date +%s)"
   mv "$tempfile" "$settings"
-  ok "Claude Code hooks installed — SessionStart, UserPromptSubmit, PreToolUse, PreCompact, Stop"
+  ok "Claude Code hooks installed — SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Notification, PreCompact, Stop, SessionEnd"
   info "Backup saved: ${settings}.obs-backup-*"
 }
 

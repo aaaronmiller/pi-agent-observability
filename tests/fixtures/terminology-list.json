@@ -41,7 +41,9 @@
     "recovery.restart",
     "skill.loaded",
     "skill.outcome",
-    "job.state"
+    "job.state",
+    "permission.request",
+    "operator.wait"
   ],
   "fields": [
     "envelope_version",

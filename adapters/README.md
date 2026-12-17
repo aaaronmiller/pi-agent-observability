@@ -73,11 +73,17 @@ Add to `<home>/.claude/settings.json`:
     }],
     "UserPromptSubmit": [{ "matcher": "", "hooks": [{ "type": "command", "command": "bun run /path/to/adapters/claude-code.ts", "timeout": 5 }] }],
     "PreToolUse": [{ "matcher": "", "hooks": [{ "type": "command", "command": "bun run /path/to/adapters/claude-code.ts", "timeout": 5 }] }],
+    "PostToolUse": [{ "matcher": "", "hooks": [{ "type": "command", "command": "bun run /path/to/adapters/claude-code.ts", "timeout": 5 }] }],
+    "PermissionRequest": [{ "matcher": "", "hooks": [{ "type": "command", "command": "bun run /path/to/adapters/claude-code.ts", "timeout": 5 }] }],
+    "Notification": [{ "matcher": "", "hooks": [{ "type": "command", "command": "bun run /path/to/adapters/claude-code.ts", "timeout": 5 }] }],
+    "SessionEnd": [{ "matcher": "", "hooks": [{ "type": "command", "command": "bun run /path/to/adapters/claude-code.ts", "timeout": 5 }] }],
     "PreCompact": [{ "matcher": "", "hooks": [{ "type": "command", "command": "bun run /path/to/adapters/claude-code.ts", "timeout": 5 }] }],
     "Stop": [{ "matcher": "", "hooks": [{ "type": "command", "command": "bun run /path/to/adapters/claude-code.ts", "timeout": 5 }] }]
   }
 }
 ```
+
+`PermissionRequest` and `Notification` are how a session that waits on its operator reaches the store (build list B3). A permission prompt is stored as `permission.request` and a notice that the session waits (`permission_prompt`, `idle_prompt`, `elicitation_dialog`) as `operator.wait`, both of kind `gate`, with `wait_kind` (`permission`, `idle` or `input`) and, for a prompt, `tool_name`, `permission_mode` and the number of suggestions. Any other notice is a plain `custom.event`. The wait is over at the next event of the same session. A review page lists the waits with `GET /read/events?kind=gate&order=newest&limit=50` and a read token. The hook prints nothing, so the prompt itself is shown as usual.
 
 ### Codex CLI
 

@@ -52,6 +52,9 @@ export const EVENT_NAMES: EventNameRow[] = [
   n("error.raised", "risk"),
   n("custom.event", "discovery"),
   n("recovery.restart", "recovery"),
+  // A session that waits on its operator (build list B3): a permission prompt, or a notice that the harness is waiting for input.
+  n("permission.request", "gate"),
+  n("operator.wait", "gate"),
 ];
 
 export const ENVELOPE_FIELDS = [
@@ -84,4 +87,13 @@ export const LEGACY_TYPES: Record<string, { kind: Kind; name: string }> = {
   model_change: { kind: "discovery", name: "model.change" }, thinking: { kind: "discovery", name: "model.thinking" },
   error: { kind: "risk", name: "error.raised" }, custom: { kind: "discovery", name: "custom.event" },
   compaction: { kind: "discovery", name: "context.compaction" }, branch_nav: { kind: "discovery", name: "branch.navigate" },
+};
+
+/**
+ * Event types the hook adapters emit beyond the sixteen above (2026-12-16). They are kept apart so the older list stays the
+ * record of what every harness sends; these two exist only where the harness has a hook for them (Claude Code and Codex today).
+ */
+export const ADAPTER_TYPES: Record<string, { kind: Kind; name: string }> = {
+  permission_request: { kind: "gate", name: "permission.request" },
+  operator_wait: { kind: "gate", name: "operator.wait" },
 };

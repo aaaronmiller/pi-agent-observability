@@ -61,3 +61,44 @@ export function closeTimes(log: string, fromOffset = 0): number[] {
 export function idleTimesSet(log: string, fromOffset = 0): number[] {
   return [...log.slice(fromOffset).matchAll(/per-request idle time set to (\d+) s/g)].map((m) => Number(m[1]));
 }
+
+/**
+ * A throwaway store: the real server (apps/observability/server.ts) on a free loopback port, with a temporary token and every
+ * folder under `dir`. Nothing of the machine's own store, token or settings is read. `events()` asks its read interface.
+ */
+export async function startStore(dir: string, extra: Record<string, string> = {}) {
+  const port = freePort();
+  const token = `throwaway-${crypto.randomUUID()}`; // made for this run, never a credential
+  const url = `http://127.0.0.1:${port}`;
+  const env = testEnv(dir, { OBS_PORT: String(port), OBS_HOST: "127.0.0.1", OBS_AUTH_TOKEN: token, OBS_SERVER_URL: url, ...extra });
+  const serverFile = new URL("../apps/observability/server.ts", import.meta.url).pathname;
+  const start = () => Bun.spawn(["bun", "run", serverFile], { stdout: "ignore", stderr: "ignore", env });
+  let proc = start();
+  const up = () => until(async () => (await fetch(`${url}/health`)).ok, 30_000);
+  await up();
+  const auth = { Authorization: `Bearer ${token}` };
+  return {
+    url, token, env, port,
+    /** Stops the server; `restart()` brings it back on the same port with the same data. */
+    async stop() { proc.kill(); await proc.exited; },
+    async restart() { proc = start(); await up(); },
+    async events(query = ""): Promise<any[]> {
+      const out: any[] = [];
+      const res = await fetch(`${url}/read/events?${query}`, { headers: auth });
+      if (!res.ok) throw new Error(`read interface answered ${res.status}`);
+      const body: any = await res.json();
+      for (const e of body.events ?? []) out.push(e);
+      return out;
+    },
+    async total(): Promise<number> {
+      const h: any = await (await fetch(`${url}/health`, { headers: auth })).json();
+      return h.events_total ?? h.events ?? -1;
+    },
+  };
+}
+
+/** Waits until the background drainer of a temporary environment has left (its record shows no pid). */
+export async function drainerGone(dir: string, ms = 30_000): Promise<void> {
+  const { readFileSync } = await import("node:fs");
+  await until(async () => JSON.parse(readFileSync(join(dir, "state", "local", "drainer", "state.json"), "utf8").split("\n")[0]).pid === 0, ms);
+}

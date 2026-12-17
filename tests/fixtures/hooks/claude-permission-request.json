@@ -1,0 +1,18 @@
+{
+  "session_id": "cc-permission-0001",
+  "transcript_path": "/nonexistent/transcript.jsonl",
+  "cwd": "/work/project",
+  "permission_mode": "default",
+  "hook_event_name": "PermissionRequest",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "rm -rf node_modules",
+    "description": "Remove dependencies"
+  },
+  "permission_suggestions": [
+    {
+      "type": "toolAlwaysAllow",
+      "tool": "Bash"
+    }
+  ]
+}

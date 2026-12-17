@@ -4,7 +4,7 @@
  * and the pi extension send one form (REQ-001, REQ-003).
  */
 import { ENVELOPE_VERSION } from "../../shared/envelope.ts";
-import { LEGACY_TYPES, SEMCONV_VERSION, STANDARD_MEASUREMENTS } from "../../shared/vocabulary.ts";
+import { ADAPTER_TYPES, LEGACY_TYPES, SEMCONV_VERSION, STANDARD_MEASUREMENTS } from "../../shared/vocabulary.ts";
 import { captureOn, stripContent } from "./payload-capture.ts";
 import { redactValue } from "./redact.ts";
 import { defaultProjectIdentity } from "./project-identity.ts";
@@ -21,7 +21,8 @@ export function sessionClassOf(input: Record<string, unknown> | undefined, env: 
   return "unavailable";
 }
 
-export const eventNameOf = (type: string): string => LEGACY_TYPES[type]?.name ?? type.replace(/_/g, ".");
+const typeRow = (type: string) => LEGACY_TYPES[type] ?? ADAPTER_TYPES[type];
+export const eventNameOf = (type: string): string => typeRow(type)?.name ?? type.replace(/_/g, ".");
 
 export type LegacyEvent = {
   type: string; ts: string; session_id: string; cwd?: string; pool?: string; payload: any; seq: number;
@@ -67,7 +68,7 @@ export function toEnvelopeForm(e: LegacyEvent, harness: string): Record<string, 
     harness,
     session_id: e.session_id,
     occurred_at: e.ts,
-    kind: LEGACY_TYPES[e.type]?.kind ?? "discovery",
+    kind: typeRow(e.type)?.kind ?? "discovery",
     name,
     payload: redactValue(captureOn() ? payload : stripContent(payload)) as Record<string, unknown>,
   };

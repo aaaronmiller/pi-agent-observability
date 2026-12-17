@@ -1,0 +1,8 @@
+{
+  "session_id": "cc-permission-0001",
+  "transcript_path": "/nonexistent/transcript.jsonl",
+  "cwd": "/work/project",
+  "permission_mode": "default",
+  "hook_event_name": "Notification",
+  "message": "Claude needs your permission to use Write"
+}

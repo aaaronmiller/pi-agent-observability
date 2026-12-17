@@ -35,7 +35,8 @@ export type ObsEventType =
   | "tool_call" | "tool_result"
   | "model_change" | "thinking"
   | "error" | "custom"
-  | "compaction" | "branch_nav";
+  | "compaction" | "branch_nav"
+  | "permission_request" | "operator_wait";
 
 export interface ObsEventEnvelope<P = unknown> {
   event_id: string;
