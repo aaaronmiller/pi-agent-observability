@@ -21,8 +21,15 @@ CREATE INDEX IF NOT EXISTS idx_gaps_key ON gaps(producer_id, producer_epoch);`;
 
 const ready = new WeakSet<object>();
 function ensure(store: EventStore) {
-  if (!ready.has(store)) { store.db.run(SCHEMA); ready.add(store); }
+  if (ready.has(store)) return;
+  store.db.run(SCHEMA);
+  // Tables made inside a transaction are undone with it when it is rolled back, so they count as made only outside one (2026-12-17:
+  // a first batch that failed left "no such table: gaps" for every later batch until the store was restarted).
+  if (!store.db.inTransaction) ready.add(store);
 }
+
+/** Makes the gap tables before a batch's transaction begins, so a batch that is rolled back cannot take them with it. */
+export function ensureGapTables(store: EventStore): void { ensure(store); }
 
 const toGap = (r: any): Gap => ({
   producer_id: r.producer_id, producer_epoch: r.producer_epoch, missing_from: r.missing_from, missing_to: r.missing_to,

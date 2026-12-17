@@ -7,7 +7,7 @@
 import type { EventStore } from "./db.js";
 import { ENVELOPE_VERSION, MAX_BATCH, validateEvent, type EnvelopeEvent, type RefusalReason } from "../../shared/envelope.js";
 import { sourceAllowed, type SourceEntry } from "./sources.js";
-import { trackArrival } from "./watchdog/gaps.js";
+import { ensureGapTables, trackArrival } from "./watchdog/gaps.js";
 import { machineIdOrUnavailable } from "../../adapters/shared/machine-id.js";
 import { redactText } from "../../adapters/shared/redact.js";
 
@@ -96,7 +96,12 @@ export function ingestBatch(store: EventStore, body: unknown, opts: IntakeOption
     if (v.unknownKind) store.countUnknownKind(event.source, event.kind, at);
     stored.push({ ...event, received_at: at });
   });
-  store.db.transaction(run)();
+  // What a failed batch leaves behind outside the transaction is put right here: the gap tables exist before it begins, and the
+  // intake's own sequence numbers taken inside it go back with the rows that held them, so the next own event leaves no hole.
+  ensureGapTables(store);
+  const own = intakeProducer(store);
+  const ownSeqBefore = own.seq;
+  try { store.db.transaction(run)(); } catch (err) { own.seq = ownSeqBefore; throw err; }
   // The live stream hears of an event only once it is committed.
   if (opts.onStored) for (const e of stored) opts.onStored(e);
   return answer;
