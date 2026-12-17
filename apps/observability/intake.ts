@@ -57,7 +57,11 @@ export function ingestBatch(store: EventStore, body: unknown, opts: IntakeOption
   if (body.length > MAX_BATCH) throw new Error(`a batch holds at most ${MAX_BATCH} events`);
   const now = opts.now ?? (() => new Date().toISOString());
   const answer: IntakeAnswer = { accepted: 0, ignored: 0, refused: [] };
-  body.forEach((raw, index) => {
+  // One transaction for the whole batch (2026-12-16): each statement used to commit, and so flush the disk, on its own, which held the
+  // store to about 50 events a second and a 20 MB backlog to over ten minutes. The answer is built inside and returned only after the
+  // commit, so a receipt still means the events are on disk; a batch that fails is rolled back whole and the sender keeps every event.
+  const stored: (EnvelopeEvent & { received_at: string })[] = [];
+  const run = () => body.forEach((raw, index) => {
     const at = now();
     const v = validateEvent(raw);
     if (!v.ok) {
@@ -90,7 +94,10 @@ export function ingestBatch(store: EventStore, body: unknown, opts: IntakeOption
     answer.accepted++;
     trackArrival(store, event.producer_id, event.producer_epoch, event.seq, at);
     if (v.unknownKind) store.countUnknownKind(event.source, event.kind, at);
-    opts.onStored?.({ ...event, received_at: at });
+    stored.push({ ...event, received_at: at });
   });
+  store.db.transaction(run)();
+  // The live stream hears of an event only once it is committed.
+  if (opts.onStored) for (const e of stored) opts.onStored(e);
   return answer;
 }
