@@ -15,7 +15,7 @@ set -euo pipefail
 SERVER_HOST="${OBS_SERVER_HOST:?set OBS_SERVER_HOST to the address or name of the machine that runs the events server}"
 SERVER_USER="${OBS_SERVER_USER:-$USER}"           # your account on the server, if it differs from this one
 OBS_PORT="${OBS_PORT:-43190}"
-OBS_TOKEN="${OBS_AUTH_TOKEN:?set OBS_AUTH_TOKEN to the server's access token}"
+OBS_TOKEN="${OBS_AUTH_TOKEN:?set OBS_AUTH_TOKEN to the access token of the server}"
 SSH_PORT="${OBS_SSH_PORT:-22}"
 
 echo "→ Linking to central obs at ${SERVER_USER}@${SERVER_HOST}:${SSH_PORT}, forwarding :${OBS_PORT}"

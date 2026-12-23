@@ -380,6 +380,30 @@ export function toContractEvent(e: StoredEvent): ContractEvent {
   return out;
 }
 
+const CONTRACT_KEPT = 12_000;
+const contractKept = new WeakMap<EventStore, Map<string, { of: string; event: ContractEvent }>>();
+
+/**
+ * `toContractEvent` for the newest window, which every screen asks for again and again: a stored event does not change, so its scrubbed
+ * form is kept, the oldest dropped first. The arrival time and the rebuilt mark are compared, so a row written anew is scrubbed anew.
+ */
+function toContractEvents(store: EventStore, events: StoredEvent[]): ContractEvent[] {
+  let kept = contractKept.get(store);
+  if (!kept) contractKept.set(store, (kept = new Map()));
+  const out = events.map((e) => {
+    const key = `${e.producer_id}\u0000${e.producer_epoch}\u0000${e.seq}`;
+    const of = `${e.received_at}\u0000${e.rebuilt === true}`;
+    const known = kept!.get(key);
+    if (known?.of === of) return known.event;
+    const event = toContractEvent(e);
+    kept!.delete(key);
+    kept!.set(key, { of, event });
+    return event;
+  });
+  for (const key of kept.keys()) { if (kept.size <= CONTRACT_KEPT) break; kept.delete(key); }
+  return out;
+}
+
 export type EventsFilter = {
   producer_id?: string;
   session?: string;
@@ -393,7 +417,7 @@ export type EventsFilter = {
 export function eventsAnswer(store: EventStore, filter: EventsFilter = {}) {
   if (filter.order === "newest") {
     const w = store.latestEvents({ producer_id: filter.producer_id, session_id: filter.session, kind: filter.kind, limit: filter.limit });
-    return { events: byTime(w.events).map(toContractEvent), truncated: w.older > 0, older_events: w.older };
+    return { events: toContractEvents(store, byTime(w.events)), truncated: w.older > 0, older_events: w.older };
   }
   let rows = byTime(store.allEvents());
   if (filter.producer_id) rows = rows.filter((e) => e.producer_id === filter.producer_id);

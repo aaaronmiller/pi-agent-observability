@@ -455,9 +455,12 @@ CREATE TABLE IF NOT EXISTS events (
   rebuilt          INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (producer_id, producer_epoch, seq)
 ) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS idx_ev_session ON events(session_id);
+CREATE INDEX IF NOT EXISTS idx_ev_session_time ON events(session_id, occurred_at);
 CREATE INDEX IF NOT EXISTS idx_ev_source ON events(source, received_at);
-CREATE INDEX IF NOT EXISTS idx_ev_name ON events(name);
+CREATE INDEX IF NOT EXISTS idx_ev_source_machine ON events(source, machine_id, received_at);
+CREATE INDEX IF NOT EXISTS idx_ev_name_session ON events(name, session_id, occurred_at);
+DROP INDEX IF EXISTS idx_ev_session;
+DROP INDEX IF EXISTS idx_ev_name;
 CREATE TABLE IF NOT EXISTS refusals (
   id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, refusal_reason TEXT NOT NULL,
   envelope_version TEXT, received_at TEXT NOT NULL
@@ -485,6 +488,7 @@ export interface EventStore {
   insert(e: EnvelopeEvent, receivedAt: string): "accepted" | "ignored" | "reused";
   reusedSequences(): { producer_id: string; producer_epoch: number; count: number; first_at: string; last_at: string }[];
   countEvents(): number;
+  countSessions(): number;
   allEvents(): StoredEvent[];
   /** The newest events by the instant `occurred_at` names (an offset is read as the instant it names), at most `limit` of them (all when absent),
    *  oldest of the window first, and how many matching events are older than the window. Filtered and cut by the query, never by loading the table. */
@@ -553,6 +557,7 @@ export function openEventStore(path: string): EventStore {
     },
     reusedSequences: () => db.query("SELECT producer_id, producer_epoch, count, first_at, last_at FROM reused_sequences ORDER BY producer_id, producer_epoch").all() as any[],
     countEvents: () => (db.query("SELECT COUNT(*) AS n FROM events").get() as any).n,
+    countSessions: () => (db.query("SELECT COUNT(DISTINCT session_id) AS n FROM events").get() as any).n,
     allEvents: () => (db.query("SELECT * FROM events ORDER BY producer_id, producer_epoch, seq").all() as any[]).map(toStored),
     latestEvents: (f) => db.transaction(() => {
       const where: string[] = [];

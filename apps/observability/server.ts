@@ -388,11 +388,11 @@ async function handle(req: Request, client = "unknown"): Promise<Response> {
     if (method !== "GET") return jsonResponse({ error: "method not allowed" }, 405);
 
     try {
-      const totals = q.countTotals.get() as any;
+      const totals = q.countTotals.get() as any; // the first store, from before the event contract; the event store is counted beside it
       return jsonResponse({
         version: VERSION,
         ...healthAnswer({ root: process.env.OBS_PARTS_ROOT || null, eventsFile: path.join(import.meta.dir, "VERSION") }, {
-          uptime_s: Math.round((Date.now() - startTime) / 1000), events_total: totals.events_total ?? 0, sessions_total: totals.sessions_total ?? 0,
+          uptime_s: Math.round((Date.now() - startTime) / 1000), events_total: (totals.events_total ?? 0) + eventStore.countEvents(), sessions_total: (totals.sessions_total ?? 0) + eventStore.countSessions(),
         }),
       });
     } catch (err: any) {

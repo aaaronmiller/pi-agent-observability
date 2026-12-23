@@ -85,7 +85,13 @@ export function workRules(o: WorkRuleSettings): Rule[] {
       evaluate: (store) => {
         const rows = store.db.query("SELECT session_id, occurred_at, payload_json FROM events WHERE name = 'tool.end' AND session_id IS NOT NULL ORDER BY occurred_at").all() as Row[];
         const by = new Map<string, Row[]>();
-        for (const r of rows) { const k = `${r.session_id}\u0000${pj(r).tool_name}`; by.set(k, [...(by.get(k) ?? []), r]); }
+        // Only the newest `count` rows of each session and tool are kept: a list rebuilt per row grows with the square of the history.
+        for (const r of rows) {
+          const k = `${r.session_id}\u0000${pj(r).tool_name}`;
+          const q = by.get(k);
+          if (!q) by.set(k, [r]);
+          else { q.push(r); if (q.length > o.toolFailureRepeat.count) q.shift(); }
+        }
         const out: { subject: string }[] = [];
         for (const [k, rs] of by) {
           const tail = rs.slice(-o.toolFailureRepeat.count);

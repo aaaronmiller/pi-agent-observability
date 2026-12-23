@@ -14,7 +14,7 @@ describe("many real processes share one buffer and one producer state", () => {
   test("no duplicate or skipped sequence, no lost record, and flushes racing appends lose nothing", async () => {
     const d = dir();
     const got: any[] = [];
-    const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) { const b = await req.json(); got.push(...b); return Response.json({ accepted: b.length }); } });
+    const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) { const b = await req.json(); got.push(...b); return Response.json({ accepted: b.length, ignored: 0, refused: [] }); } });
     try {
       const env = { PATH: process.env.PATH!, HOME: d, OBS_LOCAL_STATE: join(d, "state"), OBS_CAPTURE_BUFFER_SIZE: String(50 * 1024 * 1024) };
       const url = `http://127.0.0.1:${srv.port}`;
