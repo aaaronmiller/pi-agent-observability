@@ -21,9 +21,10 @@ import { CaptureBuffer, type CaptureLoss } from "./buffer.ts";
 import { defaultProducerState } from "./producer-state.ts";
 import { join } from "node:path";
 import { loopbackIntake } from "./loopback.ts";
+import { accessToken } from "./access-token.ts";
 
 const OBS_SERVER = process.env.OBS_SERVER_URL ?? "http://127.0.0.1:43190";
-const OBS_TOKEN = process.env.OBS_AUTH_TOKEN ?? "";
+const OBS_TOKEN = accessToken(OBS_SERVER);
 
 // ─── Event envelope types (subset of shared/types.ts) ──────────────────────
 
